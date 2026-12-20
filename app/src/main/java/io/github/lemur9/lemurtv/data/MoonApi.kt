@@ -28,11 +28,11 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         .callTimeout(16, TimeUnit.SECONDS).build()
 
     private suspend fun request(path: String, args: Map<String, String> = emptyMap(),
-                                post: JSONObject? = null, auth: Session? = null): Reply {
+                                post: JSONObject? = null, auth: Session? = null, event: ((JSONObject) -> Unit)? = null): Reply {
         val url = root.newBuilder().addPathSegments("api/$path").apply {
             args.forEach { (name, value) -> addQueryParameter(name, value) }
         }.build()
-        val req = Request.Builder().url(url).header("Accept", "application/json").apply {
+        val req = Request.Builder().url(url).header("Accept", if (event == null) "application/json" else "text/event-stream").apply {
             if (auth != null) {
                 check(auth.server == server)
                 header("Cookie", "auth=${auth.cookie}")
@@ -41,6 +41,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         }.build()
         return suspendCancellableCoroutine { cont ->
             val call = client.newCall(req)
+            if (event != null || path == "search") call.timeout().timeout(40, TimeUnit.SECONDS)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
@@ -49,7 +50,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                         response.use {
                             if (!it.isSuccessful) {
                                 val reason = when (it.code) {
-                                    400 -> "请检查登录信息，若需人机验证请使用扫码登录"
+                                    400 -> if (path != "login") "请求参数无效" else "请检查登录信息，若需人机验证请使用扫码登录"
                                     401 -> "账号或密码错误"
                                     403 -> "服务端拒绝访问，请检查账户权限"
                                     429 -> "请求过于频繁，请稍后再试"
@@ -58,7 +59,22 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                                 }
                                 throw ApiFailure(reason, it.code)
                             }
-                            val json = JSONObject(it.body.string())
+                            val json = if (path == "searchhistory") {
+                                JSONObject().put("items", org.json.JSONArray(it.body.string()))
+                            } else if (event == null) JSONObject(it.body.string()) else {
+                                if (it.body.contentType()?.subtype != "event-stream") {
+                                    throw ApiFailure("站点未启用流式搜索", 415)
+                                }
+                                val input = it.body.source()
+                                while (cont.isActive) {
+                                    val line = input.readUtf8Line() ?: throw IOException("搜索连接中断")
+                                    if (!line.startsWith("data:")) continue
+                                    val message = JSONObject(line.substringAfter(':').trim())
+                                    event(message)
+                                    if (message.optString("type") == "complete") break
+                                }
+                                JSONObject()
+                            }
                             val cookie = Cookie.parseAll(url, it.headers)
                                 .firstOrNull { c -> c.name == "auth" && c.value.isNotBlank() }?.value
                             cont.resume(Reply(json, cookie))
@@ -120,10 +136,11 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         throw ApiFailure("二维码已过期，请重新生成")
     }
 
-    suspend fun get(path: String, args: Map<String, String> = emptyMap()): JSONObject {
+    suspend fun get(path: String, args: Map<String, String> = emptyMap(),
+                    event: ((JSONObject) -> Unit)? = null): JSONObject {
         val original = session ?: throw Expired()
         try {
-            return request(path, args, auth = original).json
+            return request(path, args, auth = original, event = event).json
         } catch (e: ApiFailure) {
             if (e.status != 401) throw e
         }
@@ -135,7 +152,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                     accept(reply, original.account)
                 }
             }
-            return request(path, args, auth = session ?: throw Expired()).json
+            return request(path, args, auth = session ?: throw Expired(), event = event).json
         } catch (e: ApiFailure) {
             if (e.status in listOf(401, 403)) throw Expired()
             throw e

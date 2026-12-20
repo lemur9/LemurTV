@@ -1,6 +1,8 @@
 package io.github.lemur9.lemurtv
 
 import androidx.activity.compose.BackHandler
+import io.github.lemur9.lemurtv.data.normalTitle
+import io.github.lemur9.lemurtv.data.year
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -41,24 +43,48 @@ private fun Browse(account: Account, catalog: Catalog) {
             if (catalog.preview && !it.startsWith("preview:")) "preview:$it" else it
         }.toSet())
     }
+    val scope = rememberCoroutineScope()
+    val local = LocalContext.current.getSharedPreferences("browse-" + android.util.Base64.encodeToString(
+        java.security.MessageDigest.getInstance("SHA-256").digest(bucket.toByteArray()), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE
+    ), 0)
+    val search = remember { SearchState(account.searchService(), local, scope, account::sessionExpired) }
+    val library = remember(favorites, catalog) {
+        (catalog.all.filter { it.id in favorites } + savedCards(local, favorites)).distinctBy { it.id }
+    }
     fun toggle(film: Film) {
         favorites = if (film.id in favorites) favorites - film.id else favorites + film.id
+        if (!catalog.preview) saveCard(local, film, film.id in favorites)
         prefs.edit().putStringSet(bucket, favorites).apply()
     }
     var page by rememberSaveable { mutableStateOf("首页") }
-    var detail by rememberSaveable { mutableStateOf<String?>(null) }
+    var film by remember { mutableStateOf<Film?>(null) }
     val holder = rememberSaveableStateHolder()
-    BackHandler(detail != null || page != "首页") {
-        if (detail != null) detail = null else page = "首页"
+    fun back() {
+        if (film != null) film = null
+        else {
+            if (page == "搜索") {
+                search.reset()
+                search.input.edit { replace(0, length, "") }
+                holder.removeState("搜索")
+            }
+            page = "首页"
+        }
     }
-    val film = catalog.all.find { it.id == detail }
-    if (film != null) {
-        Detail(film, film.id in favorites, { toggle(film) }) { detail = null }
+    BackHandler(film != null || page != "首页", ::back)
+    val target = film
+    if (target != null) {
+        val record = catalog.rows["继续观看"].orEmpty().find {
+            it.id == target.id || (it.name.normalTitle() == target.name.normalTitle() &&
+                it.year().isNotEmpty() && it.year() == target.year())
+        }
+        Detail(target, record, search, local, target.id in favorites, { toggle(target) },
+            account::sessionExpired, ::back)
     } else holder.SaveableStateProvider(page) {
         when (page) {
-            "首页" -> Home(catalog, favorites, ::toggle, { page = it }, { detail = it.id })
-            "设置" -> ConnectionSettings(account, catalog) { page = "首页" }
-            else -> Library(catalog, page, favorites, { detail = it.id }) { page = "首页" }
+            "首页" -> Home(catalog, favorites, ::toggle, { page = it }, { film = it })
+            "搜索" -> SearchPage(search, catalog, { film = it }, ::back)
+            "设置" -> ConnectionSettings(account, catalog, ::back)
+            else -> Library(catalog, page, library, { film = it }, ::back)
         }
     }
 }
@@ -79,28 +105,9 @@ private fun ConnectionSettings(account: Account, catalog: Catalog, back: () -> U
 }
 
 @Composable
-private fun Detail(film: Film, saved: Boolean, toggle: () -> Unit, back: () -> Unit) {
-    val first = remember { FocusRequester() }
-    Artwork(film, Modifier.fillMaxSize())
-    Column(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
-        .padding(80.dp), verticalArrangement = Arrangement.Center) {
-        Label("影片详情", 24, Mint)
-        HeroText(film)
-        Spacer(Modifier.height(30.dp))
-        Label(listOf(film.watched, "暂未接入播放服务").filter { it.isNotEmpty() }.joinToString("   |   "), 22)
-        Spacer(Modifier.height(24.dp))
-        Row {
-            Action("返回", Modifier.focusRequester(first), onClick = back)
-            Action(if (saved) "★  已收藏" else "☆  收藏", onClick = toggle)
-        }
-    }
-    LaunchedEffect(Unit) { first.requestFocus() }
-}
-
-@Composable
-private fun Library(catalog: Catalog, page: String, favorites: Set<String>, open: (Film) -> Unit, back: () -> Unit) {
+private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (Film) -> Unit, back: () -> Unit) {
     val items = when (page) {
-        "我的" -> catalog.all.filter { it.id in favorites }
+        "我的" -> library
         "全部记录" -> catalog.rows["继续观看"].orEmpty()
         "电影" -> catalog.rows["热门电影"].orEmpty()
         else -> catalog.rows["热门$page"].orEmpty()

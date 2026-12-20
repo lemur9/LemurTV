@@ -84,6 +84,13 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun searchService() = api?.let { VideoSearch(it) }
+
+    fun sessionExpired() {
+        signOut()
+        error = "会话已失效，请重新登录"
+    }
+
     fun retry() = runTask { load() }
 
     fun preview() {

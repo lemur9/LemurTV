@@ -9,7 +9,7 @@ import org.json.JSONObject
 private fun JSONObject.text(field: String) = optString(field).takeUnless { it == "null" }.orEmpty().trim()
 
 internal class HomeRepository(private val api: MoonApi) {
-    private fun cover(value: String): String {
+    internal fun cover(value: String): String {
         val address = when {
             value.startsWith("//") -> "https:$value"
             value.startsWith("/") -> api.server + value
@@ -52,7 +52,7 @@ internal class HomeRepository(private val api: MoonApi) {
             val episode = item.optInt("index").takeIf { it > 0 && item.optInt("total_episodes") > 1 }
             val watched = (episode?.let { "第 $it 集 · " } ?: "") + "已看 ${time / 60} 分钟"
             val film = Film(0, name, "", year, item.text("source_name"), progress, watched, episode,
-                "record:$key", cover(item.text("cover")))
+                "record:$key", cover(item.text("cover")), searchTitle = item.text("search_title").ifBlank { name })
             item.optLong("save_time") to film
         }.sortedByDescending { it.first }.map { it.second }
             .distinctBy { it.name to it.info }.take(50).toList()

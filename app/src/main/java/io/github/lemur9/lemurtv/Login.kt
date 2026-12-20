@@ -21,7 +21,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
 @Composable
-private fun Field(hint: String, state: TextFieldState, type: KeyboardType, target: Modifier = Modifier) {
+internal fun Field(hint: String, state: TextFieldState, type: KeyboardType, target: Modifier = Modifier) {
     val ime = LocalSoftwareKeyboardController.current
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(editing) {
@@ -62,7 +62,7 @@ private fun Field(hint: String, state: TextFieldState, type: KeyboardType, targe
 }
 
 @Composable
-private fun ScanCode(url: String) {
+internal fun ScanCode(url: String) {
     val code = remember(url) {
         val bits = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 390, 390)
         val pixels = IntArray(bits.width * bits.height) {

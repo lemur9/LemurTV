@@ -15,3 +15,9 @@
 电影使用 movie / 热门 / 全部，剧集使用 tv / tv / tv，综艺使用 tv / show / show。动漫与纪录片分别使用 tv / tv / tv_animation 和 tv / tv / tv_documentary。顺序为 kind、category、type。
 
 当前面向设置认证并返回 auth Cookie 的 HTTPS 站点。未验证匿名、OIDC 或额外人机验证模式。只读取首页所需的首个窗口。
+
+## 搜索与详情
+
+- GET /api/search/ws?q=... 读取 SSE 的 start、source_result、source_error、complete。仅在流接口不可用（404、405 或响应类型不符）时改用同站 GET /api/search?q=...。
+- GET /api/detail?source=...&id=... 读取上次或手选的精确来源。只取来源标识、影片元数据与集名，不请求媒体地址。
+- GET /api/searchhistory 读取同账号搜索词。手机扫码打开站点 /search，用户完成站内搜索后，在电视刷新记录并选词。二维码不含登录令牌，站点必须支持历史同步。

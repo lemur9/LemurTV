@@ -1,0 +1,206 @@
+package io.github.lemur9.lemurtv
+
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.unit.*
+import androidx.tv.material3.Text
+import io.github.lemur9.lemurtv.data.*
+import kotlinx.coroutines.*
+
+@Composable
+internal fun Detail(
+    film: Film, history: Film?, search: SearchState, prefs: SharedPreferences,
+    saved: Boolean, toggle: () -> Unit, expired: () -> Unit, back: () -> Unit
+) {
+    val service = search.service
+    val id = "choice:${film.id}"
+    val original = history?.id?.removePrefix("record:")
+    var manual by rememberSaveable { mutableStateOf(prefs.getString(id, null)) }
+    var episode by rememberSaveable { mutableIntStateOf(prefs.getInt("episode:$id", history?.episode ?: 1)) }
+    var reverse by rememberSaveable { mutableStateOf(false) }
+    var offset by rememberSaveable { mutableIntStateOf(-1) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var panel by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf(Results()) }
+    var direct by remember { mutableStateOf<Source?>(null) }
+    val first = remember { FocusRequester() }
+    val chosenButton = remember { FocusRequester() }
+    val sourceButton = remember { FocusRequester() }
+    val summaryButton = remember { FocusRequester() }
+    val fromSearch = film.id.startsWith("search:") && search.query.isNotEmpty() &&
+        search.results.sources.any { it.matches(film) } && attempt == 0
+    LaunchedEffect(attempt) {
+        if (service == null) {
+            result = Results(loading = false)
+            return@LaunchedEffect
+        }
+        try {
+            coroutineScope {
+                val preferred = manual ?: original
+                if (preferred != null) launch {
+                    try { direct = service.detail(preferred) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Expired) { throw e }
+                    catch (_: Exception) { direct = null }
+                }
+                if (!fromSearch) service.find(film.searchTitle).collect { result = it }
+            }
+        } catch (_: Expired) { expired() }
+    }
+    val current = if (fromSearch) search.results else result
+    val choices = remember(current, direct) {
+        (listOfNotNull(direct) + current.sources.filter { it.matches(film) })
+            .filter { it.episodes.isNotEmpty() }.distinctBy { it.key }
+            .sortedWith(compareByDescending<Source> { it.key == original }
+                .thenByDescending { it.weight }.thenByDescending { it.episodes.size })
+    }
+    val selected = choices.find { it.key == manual } ?: choices.firstOrNull()
+    val entries = selected?.episodes.orEmpty()
+    val count = entries.size
+    val chosen = episode.coerceIn(1, count.coerceAtLeast(1))
+    var locate by remember { mutableIntStateOf(0) }
+    LaunchedEffect(locate) {
+        if (locate > 0 && count > 0) chosenButton.requestFocus()
+    }
+    val summary = selected?.description?.ifBlank { film.intro } ?: film.intro
+    val sourceMessage = when {
+        service == null -> "离线预览"
+        current.loading -> "查找中  ${current.done}/${current.total}"
+        current.error.isNotEmpty() -> current.error
+        choices.isEmpty() && current.failures > 0 -> "部分来源请求失败"
+        choices.isEmpty() -> "暂无匹配来源"
+        else -> "共 ${choices.size} 个来源"
+    }
+    fun choose(index: Int) {
+        val key = selected?.key ?: return
+        episode = index
+        manual = key
+        prefs.edit().putString(id, key).putInt("episode:$id", index).apply()
+    }
+    var returnFocus by remember { mutableStateOf<FocusRequester?>(null) }
+    fun closePanel() {
+        returnFocus = if (panel == "简介") summaryButton else sourceButton
+        panel = ""
+    }
+    LaunchedEffect(panel) {
+        if (panel.isEmpty()) {
+            returnFocus?.requestFocus()
+            returnFocus = null
+        }
+    }
+    BackHandler(panel.isNotEmpty()) { closePanel() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Box(Modifier.fillMaxSize()) {
+        Artwork(film, Modifier.fillMaxWidth().height(570.dp))
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
+            .background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, .64f to Night)))
+        Column(Modifier.fillMaxSize().padding(horizontal = 76.dp, vertical = 30.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Action("‹  影片详情", compact = true, onClick = back)
+                Spacer(Modifier.weight(1f))
+                Label(history?.watched.orEmpty(), 23, Mint)
+            }
+            HeroText(film.copy(info = selected?.film?.info?.ifBlank { film.info } ?: film.info,
+                intro = summary.ifBlank { "暂无简介" }))
+            Spacer(Modifier.height(20.dp))
+            Row {
+                Action(if (count == 0) "查看来源" else "定位第 $chosen 集", Modifier.focusRequester(first)) {
+                    if (count == 0) panel = "播放来源" else {
+                        offset = -1
+                        locate++
+                    }
+                }
+                Action(if (saved) "★  已收藏" else "☆  收藏", onClick = toggle)
+                Action("全片简介", Modifier.focusRequester(summaryButton)) { panel = "简介" }
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label("播放来源", 29, bold = true)
+                Spacer(Modifier.width(20.dp))
+                Action(selected?.name?.take(22) ?: "全部来源", Modifier.focusRequester(sourceButton), true, true) {
+                    panel = "播放来源"
+                }
+                Label(sourceMessage, 21, Muted)
+                Spacer(Modifier.weight(1f))
+                if (service != null) Action("重新查找", compact = true) { attempt++ }
+            }
+            val indices = if (reverse) (count downTo 1).toList() else (1..count).toList()
+            val maxPage = ((count - 1) / 24).coerceAtLeast(0)
+            val page = if (offset < 0) indices.indexOf(chosen).coerceAtLeast(0) / 24 else offset.coerceAtMost(maxPage)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label("选集   ·   $count 集", 28, bold = true)
+                Spacer(Modifier.weight(1f))
+                if (maxPage > 0) {
+                    Action("上一页", compact = true) { offset = (page - 1).coerceAtLeast(0) }
+                    Label("${page + 1} / ${maxPage + 1}", 22, Muted)
+                    Action("下一页", compact = true) { offset = (page + 1).coerceAtMost(maxPage) }
+                }
+                Action(if (reverse) "↓ 倒序" else "↑ 正序", compact = true) { reverse = !reverse; offset = -1 }
+            }
+            indices.drop(page * 24).take(24).chunked(12).forEach { row ->
+                Row {
+                    row.forEach { number ->
+                        val focus = if (number == chosen) Modifier.focusRequester(chosenButton) else Modifier
+                        Action(number.toString(), focus.width(120.dp), compact = true,
+                            selected = number == chosen, keycap = true) {
+                            choose(number)
+                        }
+                    }
+                }
+            }
+            if (count > 0) {
+                Label("${entries[chosen - 1]}    ·    已支持选集，播放器尚未接入", 21, Muted)
+            }
+        }
+        if (panel.isNotEmpty()) {
+            val screenDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.ui.window.Dialog(onDismissRequest = { closePanel() },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides screenDensity) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                        val start = remember { FocusRequester() }
+                        Column(Modifier.width(730.dp).fillMaxHeight().background(Night)
+                            .verticalScroll(rememberScrollState()).padding(42.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label(panel, 32, bold = true)
+                                Spacer(Modifier.weight(1f))
+                                Action("关闭", Modifier.focusRequester(start), compact = true) { closePanel() }
+                            }
+                            if (panel == "简介") {
+                                summary.ifBlank { "暂无简介" }.chunked(220).forEach { paragraph ->
+                                    Text(paragraph, color = Color.White, fontSize = 25.sp, lineHeight = 42.sp,
+                                        modifier = Modifier.focusable())
+                                }
+                            } else {
+                                Label(sourceMessage, 22, Muted)
+                                choices.forEach { source ->
+                                    key(source.key) {
+                                        val mark = if (source.key == original) " · 上次观看" else ""
+                                        Action("${source.name}   ·   ${source.episodes.size} 集$mark",
+                                            Modifier.fillMaxWidth(), selected = source.key == selected?.key) {
+                                            manual = source.key
+                                            direct = source
+                                            episode = chosen.coerceAtMost(source.episodes.size)
+                                            offset = -1
+                                            prefs.edit().putString(id, source.key).putInt("episode:$id", episode).apply()
+                                            closePanel()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        LaunchedEffect(Unit) { start.requestFocus() }
+                    }
+                }
+            }
+        }
+    }
+}

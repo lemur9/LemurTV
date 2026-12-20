@@ -1,0 +1,207 @@
+package io.github.lemur9.lemurtv
+
+import android.content.SharedPreferences
+import android.os.Build
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.input.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.github.lemur9.lemurtv.data.*
+import kotlinx.coroutines.*
+import org.json.JSONArray
+
+internal class SearchState(
+    val service: VideoSearch?, private val prefs: SharedPreferences,
+    private val scope: CoroutineScope, val expired: () -> Unit
+) {
+    val input = TextFieldState()
+    var query by mutableStateOf("")
+    var results by mutableStateOf(Results(loading = false))
+    var history by mutableStateOf(JSONArray(prefs.getString("recent", "[]")).let { array ->
+        List(array.length()) { array.getString(it) }
+    })
+    private var job: Job? = null
+
+    fun clearHistory() {
+        history = emptyList()
+        prefs.edit().remove("recent").apply()
+    }
+
+    fun reset() {
+        job?.cancel()
+        query = ""
+        results = Results(loading = false)
+    }
+
+    fun submit(value: String) {
+        val name = value.trim().take(100)
+        if (name.isBlank()) return
+        reset()
+        input.setTextAndPlaceCursorAtEnd(name)
+        query = name
+        history = (listOf(name) + history).distinct().take(12)
+        prefs.edit().putString("recent", JSONArray(history).toString()).apply()
+        if (service == null) return
+        results = Results()
+        job = scope.launch {
+            try {
+                service.find(name).collect { results = it }
+            } catch (_: Expired) {
+                expired()
+            }
+        }
+    }
+}
+
+private fun initialIndex(names: List<String>): Map<String, String> {
+    if (Build.VERSION.SDK_INT < 29) return emptyMap()
+    val latin = runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }
+        .getOrNull() ?: return emptyMap()
+    return names.associateWith { name ->
+        latin.transliterate(name).split(' ').mapNotNull { it.firstOrNull() }.joinToString("").uppercase()
+    }
+}
+
+@Composable
+internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Unit, back: () -> Unit) {
+    val initial = remember { FocusRequester() }
+    var last by rememberSaveable { mutableStateOf("") }
+    val typed = state.input.text.toString().trim()
+    val active = typed.isNotEmpty() && typed == state.query
+    val result = state.results
+    val names = remember(state.history) { (state.history + catalog.all.map { it.name }).distinct() }
+    val initials by produceState(emptyMap<String, String>(), names) {
+        value = withContext(Dispatchers.Default) { initialIndex(names) }
+    }
+    val suggestions = names.filter { typed.isEmpty() || it.contains(typed, true) ||
+        initials[it]?.contains(typed, true) == true }.take(7)
+    var exact by rememberSaveable(typed) { mutableStateOf(false) }
+    val allCards = remember(active, result, typed) {
+        when {
+            !active -> emptyList()
+            catalog.preview -> catalog.all.filter { it.name.contains(typed, true) }
+            else -> result.cards(typed)
+        }
+    }
+    val cards = if (exact) allCards.filter { it.titleKey() == typed.normalTitle() } else allCards
+    var page by rememberSaveable(typed, exact) { mutableIntStateOf(0) }
+    val lastIndex = cards.indexOfFirst { it.id == last }
+    val currentPage = if (lastIndex >= 0) lastIndex / 6 else page.coerceAtMost(((cards.size - 1) / 6).coerceAtLeast(0))
+    val visible = cards.drop(currentPage * 6).take(6)
+    val restore = visible.any { it.id == last }
+    val firstCard = remember { FocusRequester() }
+    val filter = remember { FocusRequester() }
+    val suggested = remember { FocusRequester() }
+    val input = remember { FocusRequester() }
+    var phone by remember { mutableStateOf(false) }
+    if (phone && state.service != null) {
+        PhoneSearch(state.service, state.expired, { phone = false }) { name ->
+            phone = false
+            last = ""
+            page = 0
+            state.submit(name)
+        }
+    }
+    val fieldTarget = Modifier.focusRequester(input).onPreviewKeyEvent { event ->
+        if (event.key != Key.DirectionRight || event.type != KeyEventType.KeyDown) false
+        else when {
+            !active -> suggested.requestFocus()
+            visible.isNotEmpty() -> firstCard.requestFocus()
+            else -> filter.requestFocus()
+        }
+    }
+    LaunchedEffect(Unit) { initial.requestFocus() }
+    LaunchedEffect(active, cards.isNotEmpty()) {
+        if (active && cards.isNotEmpty() && !restore) firstCard.requestFocus()
+    }
+    LaunchedEffect(typed) {
+        if (!active && state.query.isNotEmpty()) state.reset()
+    }
+    Row(Modifier.fillMaxSize().padding(horizontal = 74.dp, vertical = 46.dp),
+        horizontalArrangement = Arrangement.spacedBy(60.dp)) {
+        Column(Modifier.width(490.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label("搜索", 42, bold = true)
+            Field("输入片名 · 确认键打开输入法", state.input, KeyboardType.Text,
+                if (!restore) fieldTarget.focusRequester(initial) else fieldTarget)
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890".chunked(6).forEach { line ->
+                Row {
+                    line.forEach { letter ->
+                        Action(letter.toString(), Modifier.width(80.dp), compact = true, keycap = true) {
+                            state.input.setTextAndPlaceCursorAtEnd(typed + letter)
+                        }
+                    }
+                }
+            }
+            Row {
+                Action("清空") { state.input.clearText() }
+                Action("退格") { state.input.setTextAndPlaceCursorAtEnd(typed.dropLast(1)) }
+                Action("搜索", selected = true) { page = 0; last = ""; state.submit(typed) }
+            }
+            Row {
+                Action("‹  返回首页", compact = true, onClick = back)
+                if (state.service != null) Action("手机输入", compact = true) { phone = true }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (!active) {
+                Label(if (typed.isBlank()) "最近搜索与首页推荐" else "片名匹配", 32, bold = true)
+                Label(if (initials.isEmpty()) "选择片名后搜索" else "可用首字母筛选本地片单，选择片名后搜索", 22, Muted)
+                suggestions.forEachIndexed { index, name ->
+                    val focus = if (index == 0) Modifier.focusRequester(suggested) else Modifier
+                    Action(name, focus.widthIn(max = 820.dp), compact = true) { state.submit(name) }
+                }
+                if (typed.isNotBlank()) Action("搜索 “${typed.take(24)}”", if (suggestions.isEmpty()) Modifier.focusRequester(suggested) else Modifier) { state.submit(typed) }
+                else if (state.history.isNotEmpty()) Action("清空历史") { state.clearHistory() }
+            } else {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Label("搜索结果   ·   ${cards.size} 部", 32, bold = true)
+                    Spacer(Modifier.weight(1f))
+                    Action(if (exact) "显示全部" else "精确匹配", Modifier.focusRequester(filter), compact = true, selected = exact) {
+                        last = ""
+                        exact = !exact
+                    }
+                }
+                Label(when {
+                    result.loading -> "正在搜索   ${result.done} / ${result.total} 个来源"
+                    result.error.isNotEmpty() -> result.error
+                    catalog.preview -> "离线片单"
+                    result.failures > 0 -> "${result.failures} 个来源未响应，已展示其余结果"
+                    else -> "已合并同一作品的来源"
+                }, 22, Mint)
+                if (cards.isEmpty()) EmptyState(when {
+                    result.loading -> "正在查找「${typed.take(20)}」…"
+                    result.error.isNotBlank() || result.failures > 0 -> "暂未获取结果，请重试"
+                    else -> "没有找到相关影片，试试其他关键词"
+                })
+                visible.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        row.forEach { item ->
+                            val focus = if (item.id == last) Modifier.focusRequester(initial) else Modifier
+                            val target = if (item == visible.first()) focus.focusRequester(firstCard) else focus
+                            FilmCard(item, false, target.focusProperties {
+                                if (item in visible.take(3)) up = filter
+                                if (item == visible.first()) left = input
+                            }) {
+                                last = item.id
+                                open(item)
+                            }
+                        }
+                    }
+                }
+                Row {
+                    if (cards.size > 6) {
+                        Action("上一页", compact = true) { if (currentPage > 0) { page = currentPage - 1; last = "" } }
+                        Label("${currentPage + 1} / ${(cards.size + 5) / 6}", 22, modifier = Modifier.padding(top = 18.dp))
+                        Action("下一页", compact = true) { if (currentPage * 6 + 6 < cards.size) { page = currentPage + 1; last = "" } }
+                    }
+                    if (!result.loading) Action("重新搜索", compact = true) { page = 0; last = ""; state.submit(typed) }
+                }
+            }
+        }
+    }
+}

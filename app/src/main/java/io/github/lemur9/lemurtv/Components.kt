@@ -37,7 +37,7 @@ internal fun Label(
 @Composable
 internal fun Action(
     label: String, modifier: Modifier = Modifier, compact: Boolean = false,
-    selected: Boolean = false, onClick: () -> Unit
+    selected: Boolean = false, keycap: Boolean = false, onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(13.dp)
@@ -47,6 +47,7 @@ internal fun Action(
             .padding(7.dp).clip(shape)
             .background(when {
                 focused -> Mint
+                keycap -> Color(0xff202931)
                 compact -> Color.Transparent
                 else -> Color.White.copy(alpha = .12f)
             })
@@ -110,7 +111,7 @@ internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, open: () 
         Spacer(Modifier.height(13.dp))
         Label(film.name, 23, if (focused) Mint else Color.White, true)
         Spacer(Modifier.height(6.dp))
-        Label(if (resume) film.watched else if (film.rating.isBlank()) film.info else "★ ${film.rating}   ${film.info.substringBefore("    ·")}", 20, Muted)
+        Label(if (film.resultHint.isNotBlank()) film.resultHint else if (resume) film.watched else if (film.rating.isBlank()) film.info else "★ ${film.rating}   ${film.info.substringBefore("    ·")}", 20, Muted)
     }
 }
 
