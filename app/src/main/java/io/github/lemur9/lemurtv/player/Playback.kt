@@ -51,6 +51,7 @@ internal class Playback(
     fun tick() {
         if (released) return
         if (error.isEmpty()) engine.poll()
+        if (rendered && panel.isEmpty() && error.isEmpty()) (engine as? Media3Engine)?.let { it.ads.check(it) }
         if (rendered && error.isEmpty()) {
             position = engine.currentPosition.coerceAtLeast(0)
             duration = engine.duration.coerceAtLeast(0)

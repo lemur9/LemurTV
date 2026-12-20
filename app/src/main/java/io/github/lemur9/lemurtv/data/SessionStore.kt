@@ -13,8 +13,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal class Session(val server: String, val cookie: String, val account: String)
 
-internal class SessionStore(context: Context) {
-    private val prefs = context.getSharedPreferences("connection", Context.MODE_PRIVATE)
+internal class SessionStore(context: Context, bucket: String = "connection") {
+    private val prefs = context.getSharedPreferences(bucket, Context.MODE_PRIVATE)
     val server get() = prefs.getString("server", "").orEmpty()
 
     private fun key(): SecretKey {

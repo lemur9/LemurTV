@@ -9,6 +9,7 @@ import androidx.tv.material3.MaterialTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Services.init(applicationContext)
         val account by viewModels<Account>()
         setContent { MaterialTheme { LemurApp(account) } }
     }

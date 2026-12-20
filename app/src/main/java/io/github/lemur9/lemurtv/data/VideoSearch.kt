@@ -58,7 +58,7 @@ internal data class Results(
         .thenByDescending { it.year() })
 }
 
-internal class VideoSearch(private val api: MoonApi) {
+internal class VideoSearch(val api: MoonApi) {
     private val images = HomeRepository(api)
     val searchLink get() = api.server + "/search"
 

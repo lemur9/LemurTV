@@ -91,7 +91,7 @@ internal fun Detail(
     }
     val playing = active
     if (playing != null && sync != null) {
-        PlayerScreen(playing, episode, start, choices, sync, { source, number ->
+        PlayerScreen(playing, episode, start, choices, sync, service?.api, { source, number ->
             manual = source.key
             direct = source
             episode = number
@@ -114,7 +114,13 @@ internal fun Detail(
     BackHandler(panel.isNotEmpty()) { closePanel() }
     LaunchedEffect(Unit) { first.requestFocus() }
     Box(Modifier.fillMaxSize()) {
-        Artwork(film, Modifier.fillMaxWidth().height(570.dp))
+        val backdrop by produceState<String?>(null, film) {
+            value = try { Services.backdrop(film) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        }
+        val art = Modifier.fillMaxWidth().height(570.dp)
+        backdrop?.let { Poster(it, art) } ?: Artwork(film, art)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
             .background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, .64f to Night)))
         Column(Modifier.fillMaxSize().padding(horizontal = 76.dp, vertical = 30.dp)) {

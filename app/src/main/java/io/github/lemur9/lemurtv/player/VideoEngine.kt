@@ -42,7 +42,9 @@ internal interface VideoEngine {
 
 internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
     VideoEngine, Player.Listener {
+    private val hashes = SegmentHashes()
     private val media = OkHttpClient.Builder()
+        .addInterceptor(hashes)
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(18, TimeUnit.SECONDS)
         .followSslRedirects(false)
         .addNetworkInterceptor { chain ->
@@ -59,6 +61,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         .setHandleAudioBecomingNoisy(true)
         .build().also { it.addListener(this) }
 
+    val ads = AdMarks(context, media, hashes) { (player.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist }
     override val name = "ExoPlayer"
     override val currentPosition get() = player.currentPosition
     override val duration get() = player.duration
@@ -82,6 +85,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
             if (url.encodedPath.contains(".m3u8", true) || url.encodedPath.contains("proxy-m3u8") ||
                 url.encodedPath.endsWith("/m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
+        ads.reset()
         player.setMediaItem(item, start)
         player.setPlaybackSpeed(speed)
         player.playWhenReady = autoplay
@@ -100,6 +104,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun seekTo(ms: Long) = player.seekTo(ms)
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {
+        ads.close()
         player.removeListener(this)
         player.release()
         media.dispatcher.executorService.execute { media.connectionPool.evictAll() }

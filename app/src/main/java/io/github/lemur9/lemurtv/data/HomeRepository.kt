@@ -2,6 +2,7 @@ package io.github.lemur9.lemurtv.data
 
 import io.github.lemur9.lemurtv.Catalog
 import io.github.lemur9.lemurtv.Film
+import io.github.lemur9.lemurtv.Services
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -18,6 +19,8 @@ internal class HomeRepository(private val api: MoonApi) {
         val url = address.toHttpUrlOrNull()?.takeIf {
             it.isHttps && it.username.isEmpty() && it.password.isEmpty()
         } ?: return ""
+        if (url.host.endsWith(".doubanio.com") && Services["image"].isNotEmpty())
+            return Services["image"] + url.encodedPath
         if (url.host == "img3.doubanio.com" && url.encodedPath.startsWith("/view/photo/")) {
             return url.newBuilder().host("img9.doubanio.com").build().toString()
         }
@@ -25,9 +28,12 @@ internal class HomeRepository(private val api: MoonApi) {
     }
 
     private suspend fun category(kind: String, group: String, type: String, label: String): List<Film> {
-        val result = api.get("douban/categories", mapOf(
+        val args = mapOf(
             "kind" to kind, "category" to group, "type" to type, "limit" to "15", "start" to "0"
-        ))
+        )
+        val root = Services["douban"]
+        val result = if (root.isEmpty()) api.get("douban/categories",args)
+            else Services.fetch(root,"api/douban/categories",args)
         if (result.optInt("code", 200) != 200) throw ApiFailure("片单暂不可用")
         val list = result.getJSONArray("list")
         return (0 until list.length()).mapNotNull { index ->
