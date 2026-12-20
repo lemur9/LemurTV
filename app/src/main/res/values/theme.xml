@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">LemurTV</string>
+    <style name="LemurTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#090F15</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorAccent">#53EFD3</item>
+    </style>
+</resources>

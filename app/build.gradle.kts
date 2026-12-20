@@ -1,0 +1,34 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "io.github.lemur9.lemurtv"
+    buildToolsVersion = "37.0.0"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    defaultConfig {
+        applicationId = "io.github.lemur9.lemurtv"
+        minSdk = 24
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0-dev"
+    }
+    buildTypes {
+        debug { applicationIdSuffix = ".debug" }
+    }
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.foundation)
+    implementation(libs.activity)
+    implementation(libs.tv)
+}

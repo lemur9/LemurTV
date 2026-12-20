@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 110">
+<defs><g id="half">
+<path fill="#53efd3" d="M60 22 Q78 21 87 30 C105 5 125 29 109 50 Q104 55 101 56 Q105 84 60 103Z"/>
+<path fill="#071317" d="M92 35 Q103 24 105 35 Q106 41 99 46Z"/>
+<path fill="#071317" d="M65 60 Q69 40 91 40 Q103 60 89 73 Q74 83 65 72Z"/>
+<circle cx="81" cy="59" r="10" fill="white"/><circle cx="79" cy="59" r="5" fill="#071317"/></g></defs>
+<use href="#half"/><use href="#half" transform="translate(120 0) scale(-1 1)"/>
+<path fill="#53efd3" d="M54 22H66V98L60 103 54 98Z"/>
+<path fill="#071317" d="M54 76Q54 73 57 74L69 81Q71 83 69 85L57 92Q54 93 54 90Z"/>
+</svg>

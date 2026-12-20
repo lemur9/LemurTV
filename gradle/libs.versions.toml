@@ -1,0 +1,15 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+compose = "2026.12.00"
+activity = "1.13.1"
+tv = "1.1.0"
+
+[libraries]
+kotlin-gradle = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+android-gradle = { module = "com.android.tools.build:gradle", version.ref = "agp" }
+compose-gradle = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+activity = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+tv = { module = "androidx.tv:tv-material", version.ref = "tv" }

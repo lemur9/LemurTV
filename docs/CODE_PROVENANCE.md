@@ -1,0 +1,8 @@
+# 初始代码和素材
+
+工程从空目录创建。开发者此前接触过 Selene-TV-source。当前工程没有导入其代码、签名、资源或 Git 历史。MoonTVPlus 的公开功能说明仅供产品规划参考。
+
+- design/lemur.svg 为本项目的原创矢量图，使用 rsvg-convert 导出图标。
+- hero.png 来自本项目设计阶段生成的虚构剧集配图。示例剧情与元数据为虚构内容。
+- Gradle Wrapper 由 Gradle 生成，Android、Kotlin 和 AndroidX 组件通过官方仓库获取。
+- 发布前需审查最终依赖及素材许可。
