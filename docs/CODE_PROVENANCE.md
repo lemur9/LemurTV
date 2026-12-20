@@ -7,3 +7,4 @@
 - Gradle Wrapper 由 Gradle 生成，Android、Kotlin 和 AndroidX 组件通过官方仓库获取。
 - 发布前需审查最终依赖及素材许可。
 stills.png 是设计阶段生成的六幅示例剧照合集。docs/screenshots 收录 K990CN 设备实拍屏幕截图。
+第二阶段参考 MoonTVPlus 的公开接口和栏目参数。新增 OkHttp、Coil 与 ZXing，版本见 Gradle 目录。

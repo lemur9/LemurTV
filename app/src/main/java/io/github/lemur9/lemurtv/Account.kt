@@ -1,0 +1,102 @@
+package io.github.lemur9.lemurtv
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.lemur9.lemurtv.data.*
+import kotlinx.coroutines.*
+import java.io.IOException
+import javax.net.ssl.SSLException
+
+internal class Account(app: Application) : AndroidViewModel(app) {
+    private val store = SessionStore(app)
+    private var api: MoonApi? = null
+    private var task: Job? = null
+    var catalog by mutableStateOf<Catalog?>(null)
+        private set
+    var busy by mutableStateOf(true)
+        private set
+    var error by mutableStateOf("")
+        private set
+    var qr by mutableStateOf("")
+        private set
+    var address by mutableStateOf(store.server)
+    val connected get() = api != null
+    var scope by mutableStateOf("preview")
+        private set
+
+    init {
+        runTask {
+            val saved = withContext(Dispatchers.IO) { store.read() }
+            if (saved != null) {
+                api = MoonApi(saved.server, store, saved)
+                load()
+            }
+        }
+    }
+
+    private fun runTask(block: suspend () -> Unit) {
+        if (task?.isActive == true) return
+        task = viewModelScope.launch {
+            busy = true
+            error = ""
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Expired) {
+                signOut()
+                error = "会话已失效，请重新登录"
+            } catch (e: ApiFailure) {
+                error = e.reason
+            } catch (_: SSLException) {
+                error = "TLS 连接失败，请检查证书和设备时间"
+            } catch (_: IOException) {
+                error = "连接失败，请检查网络和服务地址"
+            } catch (_: Exception) {
+                error = "服务响应不兼容或设备无法保存会话"
+            } finally {
+                busy = false
+                qr = ""
+            }
+        }
+    }
+
+    fun connect(username: String, password: String, scan: Boolean) = runTask {
+        val client = MoonApi(address, store)
+        if (scan) client.scan { qr = it } else client.login(username, password)
+        qr = ""
+        api = client
+        address = client.server
+        load()
+    }
+
+    private suspend fun load() {
+        val client = api ?: return
+        val data = HomeRepository(client).load()
+        val session = withContext(Dispatchers.IO) { store.read() } ?: throw Expired()
+        scope = "${client.server}|${session.account}"
+        if (data.all.isEmpty()) {
+            error = if (data.missing.isEmpty()) "站点暂无可用片单" else "片单加载失败，请检查站点数据源后重试"
+        } else {
+            catalog = data
+        }
+    }
+
+    fun retry() = runTask { load() }
+
+    fun preview() {
+        scope = "preview"
+        catalog = samples
+    }
+
+    fun cancelScan() { task?.cancel() }
+
+    fun signOut() {
+        api = null
+        catalog = null
+        error = ""
+        store.clear()
+    }
+}

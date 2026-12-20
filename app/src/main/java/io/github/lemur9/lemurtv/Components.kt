@@ -66,6 +66,10 @@ internal fun Action(
 // The six preview frames share one decoded bitmap. Draw only the selected cell.
 @Composable
 internal fun Artwork(film: Film, modifier: Modifier) {
+    if (film.poster != null) {
+        Poster(film.poster, modifier)
+        return
+    }
     val images = LocalArt.current ?: return
     val cover = if (film.tile < 0) images.hero else images.frames
     if (film.tile < 0) {
@@ -106,7 +110,7 @@ internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, open: () 
         Spacer(Modifier.height(13.dp))
         Label(film.name, 23, if (focused) Mint else Color.White, true)
         Spacer(Modifier.height(6.dp))
-        Label(if (resume) film.watched else "★ ${film.rating}   ${film.info.substringBefore("    ·")}", 20, Muted)
+        Label(if (resume) film.watched else if (film.rating.isBlank()) film.info else "★ ${film.rating}   ${film.info.substringBefore("    ·")}", 20, Muted)
     }
 }
 

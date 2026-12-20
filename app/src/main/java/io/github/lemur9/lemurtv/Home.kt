@@ -61,25 +61,26 @@ internal fun Header(target: (String) -> Modifier, navigate: (String) -> Unit) {
 
 @Composable
 internal fun HeroText(film: Film) {
-    Text(film.name, color = Color.White, fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.Bold, fontSize = 88.sp, lineHeight = 112.sp, letterSpacing = 7.sp)
+    Text(film.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 930.dp), color = Color.White, fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Bold, fontSize = (if (film.name.length > 9) 56 else 88).sp, lineHeight = 112.sp, letterSpacing = 7.sp)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Label("★ ${film.rating}", 23, Mint)
+        if (film.rating.isNotBlank()) Label("★ ${film.rating}", 23, Mint)
         Label(film.info, 23)
-        Label("4K", 20, Mint, modifier = Modifier.background(Color(0xff1d3436)).padding(8.dp))
+        if (film.poster == null) Label("4K", 20, Mint, modifier = Modifier.background(Color(0xff1d3436)).padding(8.dp))
     }
     Spacer(Modifier.height(19.dp))
-    Label(film.intro, 23, Color(0xffc2ced6))
+    Label(film.intro, 23, Color(0xffc2ced6), modifier = Modifier.widthIn(max = 890.dp))
 }
 
 @Composable
 internal fun Home(
-    favorites: Set<Int>, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
+    catalog: Catalog, favorites: Set<String>, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
 ) {
     var feature by rememberSaveable { mutableIntStateOf(0) }
-    val film = films[feature]
+    val film = catalog.featured[feature.coerceIn(catalog.featured.indices)]
     var last by rememberSaveable { mutableStateOf("resume") }
     val initial = remember { FocusRequester() }
+    val banner = if (catalog.missing.isEmpty()) "" else "部分栏目加载失败 · 设置中重试"
     val resume = remember { FocusRequester() }
     val scroll = rememberScrollState()
     androidx.activity.compose.BackHandler(last.startsWith("row") || last == "records") { resume.requestFocus() }
@@ -87,7 +88,7 @@ internal fun Home(
         val requester = if (last == key) Modifier.focusRequester(initial) else Modifier
         return requester.onFocusChanged { if (it.isFocused) last = key }
     }
-    LaunchedEffect(Unit) { initial.requestFocus() }
+    LaunchedEffect(Unit) { if (!initial.requestFocus()) resume.requestFocus() }
     LaunchedEffect(last) {
         if (!last.startsWith("row") || last.startsWith("row:0:")) scroll.animateScrollTo(0)
     }
@@ -96,13 +97,14 @@ internal fun Home(
             Artwork(film, Modifier.fillMaxSize())
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                 0f to Night, .32f to Night.copy(.6f), .74f to Color.Transparent
-            )).background(Brush.verticalGradient(.48f to Color.Transparent, 1f to Night)))
+            )).background(Brush.verticalGradient(.48f to Color.Transparent, 1f to Night.copy(if (film.poster == null) 1f else .45f))))
             Column {
                 Header(::target) { if (it == "首页") resume.requestFocus() else navigate(it) }
                 Column(Modifier.padding(start = 80.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (banner.isNotEmpty()) Label("$banner   ", 19, Muted)
                         Label("今日精选    /", 23, Mint, true)
-                        repeat(4) { index ->
+                        repeat(catalog.featured.size) { index ->
                             Action("0${index + 1}", target("feature:$index"), true, index == feature) {
                                 feature = index
                             }
@@ -112,17 +114,16 @@ internal fun Home(
                     Spacer(Modifier.height(34.dp))
                     Row(Modifier.offset(x = (-7).dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Action("▶  ${film.action}", target("resume").focusRequester(resume)) { open(film) }
-                        Action(if (film.tile in favorites) "★  已收藏" else "☆  收藏", target("save")) { toggle(film) }
+                        Action(if (film.id in favorites) "★  已收藏" else "☆  收藏", target("save")) { toggle(film) }
                     }
                 }
             }
         }
-        listOf("继续观看" to history, "热门电影" to movies, "热门剧集" to shows,
-            "纪录片" to films.takeLast(1)).forEachIndexed { row, (title, items) ->
+        catalog.visible.entries.forEachIndexed { row, (title, items) ->
             Column(Modifier.padding(horizontal = 80.dp)) {
                 Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(title, 32, bold = true)
-                    if (row == 0) {
+                    if (title == "继续观看") {
                         Spacer(Modifier.weight(1f))
                         Action("全部记录   ›", target("records"), true) { navigate("全部记录") }
                     }
@@ -130,7 +131,7 @@ internal fun Home(
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                     items.forEach { item ->
-                        FilmCard(item, row == 0, target("row:$row:${item.tile}")) { open(item) }
+                        FilmCard(item, title == "继续观看", target("row:$row:${item.id}")) { open(item) }
                     }
                 }
                 Spacer(Modifier.height(66.dp))

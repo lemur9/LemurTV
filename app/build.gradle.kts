@@ -31,4 +31,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.activity)
     implementation(libs.tv)
+    implementation(libs.okhttp)
+    implementation(libs.coil)
+    implementation(libs.coil.network)
+    implementation(libs.qr)
 }

@@ -1,0 +1,87 @@
+package io.github.lemur9.lemurtv.data
+
+import io.github.lemur9.lemurtv.Catalog
+import io.github.lemur9.lemurtv.Film
+import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+
+private fun JSONObject.text(field: String) = optString(field).takeUnless { it == "null" }.orEmpty().trim()
+
+internal class HomeRepository(private val api: MoonApi) {
+    private fun cover(value: String): String {
+        val address = when {
+            value.startsWith("//") -> "https:$value"
+            value.startsWith("/") -> api.server + value
+            else -> value
+        }
+        val url = address.toHttpUrlOrNull()?.takeIf {
+            it.isHttps && it.username.isEmpty() && it.password.isEmpty()
+        } ?: return ""
+        if (url.host == "img3.doubanio.com" && url.encodedPath.startsWith("/view/photo/")) {
+            return url.newBuilder().host("img9.doubanio.com").build().toString()
+        }
+        return url.toString()
+    }
+
+    private suspend fun category(kind: String, group: String, type: String, label: String): List<Film> {
+        val result = api.get("douban/categories", mapOf(
+            "kind" to kind, "category" to group, "type" to type, "limit" to "15", "start" to "0"
+        ))
+        if (result.optInt("code", 200) != 200) throw ApiFailure("片单暂不可用")
+        val list = result.getJSONArray("list")
+        return (0 until list.length()).mapNotNull { index ->
+            val item = list.optJSONObject(index) ?: return@mapNotNull null
+            val title = item.text("title").ifBlank { return@mapNotNull null }
+            val id = item.text("id").ifBlank { return@mapNotNull null }
+            val info = listOf(item.text("year"), label).filter(String::isNotEmpty).joinToString("    ·    ")
+            Film(0, title, item.text("rate"), info, "热门$label    ·    豆瓣推荐", id = "douban:$id", poster = cover(item.text("poster")))
+        }.distinctBy { it.id }
+    }
+
+    private suspend fun records(): List<Film> {
+        val records = api.get("playrecords")
+        return records.keys().asSequence().mapNotNull { key ->
+            val item = records.optJSONObject(key) ?: return@mapNotNull null
+            if (item.text("origin") == "live") return@mapNotNull null
+            val name = item.text("title").ifBlank { return@mapNotNull null }
+            val year = item.text("year")
+            val total = item.optLong("total_time")
+            val time = item.optLong("play_time").coerceAtLeast(0)
+            val progress = if (total > 0) (time.toFloat() / total).coerceIn(0f, 1f) else 0f
+            val episode = item.optInt("index").takeIf { it > 0 && item.optInt("total_episodes") > 1 }
+            val watched = (episode?.let { "第 $it 集 · " } ?: "") + "已看 ${time / 60} 分钟"
+            val film = Film(0, name, "", year, item.text("source_name"), progress, watched, episode,
+                "record:$key", cover(item.text("cover")))
+            item.optLong("save_time") to film
+        }.sortedByDescending { it.first }.map { it.second }
+            .distinctBy { it.name to it.info }.take(50).toList()
+    }
+
+    suspend fun load(): Catalog = coroutineScope {
+        val requests = linkedMapOf<String, suspend () -> List<Film>>(
+            "继续观看" to { records() },
+            "热门电影" to { category("movie", "热门", "全部", "电影") },
+            "热门剧集" to { category("tv", "tv", "tv", "剧集") },
+            "热门综艺" to { category("tv", "show", "show", "综艺") },
+            "热门动漫" to { category("tv", "tv", "tv_animation", "动漫") },
+            "纪录片" to { category("tv", "tv", "tv_documentary", "纪录片") }
+        )
+        val pending = requests.map { (title, fetch) ->
+            async(Dispatchers.Default) {
+                val result = try {
+                    fetch()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Expired) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                title to result
+            }
+        }.awaitAll()
+        val rows = pending.associate { it.first to it.second.orEmpty() }
+        Catalog(rows, pending.filter { it.second == null }.map { it.first })
+    }
+}

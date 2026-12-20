@@ -1,0 +1,144 @@
+package io.github.lemur9.lemurtv.data
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+internal class ApiFailure(val reason: String, val status: Int = 0) : IOException(reason)
+internal class Expired : IOException()
+internal class Reply(val json: JSONObject, val cookie: String?)
+internal class MoonApi(address: String, private val store: SessionStore, restored: Session? = null) {
+    private val root = address.trim().trimEnd('/').toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
+    } ?: throw ApiFailure("请输入完整的 HTTPS 服务地址，不含账号、参数或片段")
+    val server = root.toString().trimEnd('/')
+    private val refresh = Mutex()
+    @Volatile private var session = restored
+    private val client = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .callTimeout(16, TimeUnit.SECONDS).build()
+
+    private suspend fun request(path: String, args: Map<String, String> = emptyMap(),
+                                post: JSONObject? = null, auth: Session? = null): Reply {
+        val url = root.newBuilder().addPathSegments("api/$path").apply {
+            args.forEach { (name, value) -> addQueryParameter(name, value) }
+        }.build()
+        val req = Request.Builder().url(url).header("Accept", "application/json").apply {
+            if (auth != null) {
+                check(auth.server == server)
+                header("Cookie", "auth=${auth.cookie}")
+            }
+            if (post != null) post(post.toString().toRequestBody("application/json".toMediaType()))
+        }.build()
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                val reason = when (it.code) {
+                                    400 -> "请检查登录信息，若需人机验证请使用扫码登录"
+                                    401 -> "账号或密码错误"
+                                    403 -> "服务端拒绝访问，请检查账户权限"
+                                    429 -> "请求过于频繁，请稍后再试"
+                                    in 300..399 -> "地址发生跳转，请填写最终 HTTPS 地址"
+                                    else -> "服务请求失败（HTTP ${it.code}）"
+                                }
+                                throw ApiFailure(reason, it.code)
+                            }
+                            val json = JSONObject(it.body.string())
+                            val cookie = Cookie.parseAll(url, it.headers)
+                                .firstOrNull { c -> c.name == "auth" && c.value.isNotBlank() }?.value
+                            cont.resume(Reply(json, cookie))
+                        }
+                    } catch (e: Exception) {
+                        cont.resumeWithException(e)
+                    }
+                }
+            })
+        }
+    }
+
+    private suspend fun accept(reply: Reply, fallback: String) {
+        val auth = reply.cookie ?: throw ApiFailure("服务未返回 auth 会话，请确认站点已开启认证")
+        val user = reply.json.optJSONObject("auth")?.optString("username").orEmpty().ifBlank {
+            runCatching { JSONObject(java.net.URLDecoder.decode(auth, "UTF-8")).optString("username") }
+                .getOrNull().orEmpty().ifBlank { fallback.ifBlank { java.util.UUID.randomUUID().toString() } }
+        }
+        val next = Session(server, auth, user)
+        withContext(Dispatchers.IO) { store.save(next) }
+        session = next
+    }
+
+    suspend fun login(name: String, password: String) {
+        val body = JSONObject().put("username", name.trim()).put("password", password)
+        accept(request("login", post = body), name.trim())
+    }
+
+    suspend fun scan(show: (String) -> Unit) {
+        val token = request("auth/qr/create", post = JSONObject()).json.getString("token")
+        show(root.newBuilder().addPathSegment("qr-login").addQueryParameter("token", token).build().toString())
+        try {
+            repeat(60) {
+                delay(2000)
+                val reply = request("auth/qr/status", mapOf("token" to token))
+                when (reply.json.optString("status")) {
+                    "confirmed" -> {
+                        show("")
+                        accept(reply, "")
+                        return
+                    }
+                    "expired", "used", "cancelled" -> throw ApiFailure("二维码已失效，请重新扫码")
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                withTimeoutOrNull(2000) {
+                    try {
+                        request("auth/qr/cancel", post = JSONObject().put("token", token))
+                    } catch (_: IOException) {
+                        // The server also expires unconfirmed requests.
+                    } catch (_: org.json.JSONException) {
+                        // Older servers may not return JSON for cancellation.
+                    }
+                }
+            }
+            throw cancelled
+        }
+        throw ApiFailure("二维码已过期，请重新生成")
+    }
+
+    suspend fun get(path: String, args: Map<String, String> = emptyMap()): JSONObject {
+        val original = session ?: throw Expired()
+        try {
+            return request(path, args, auth = original).json
+        } catch (e: ApiFailure) {
+            if (e.status != 401) throw e
+        }
+        try {
+            refresh.withLock {
+                if (session === original) {
+                    val reply = request("auth/refresh", post = JSONObject(), auth = original)
+                    if (reply.cookie == null) throw Expired()
+                    accept(reply, original.account)
+                }
+            }
+            return request(path, args, auth = session ?: throw Expired()).json
+        } catch (e: ApiFailure) {
+            if (e.status in listOf(401, 403)) throw Expired()
+            throw e
+        }
+    }
+}

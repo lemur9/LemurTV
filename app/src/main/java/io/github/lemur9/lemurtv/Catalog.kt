@@ -8,7 +8,9 @@ internal data class Film(
     val intro: String,
     val progress: Float = 0f,
     val watched: String = "",
-    val episode: Int? = null
+    val episode: Int? = null,
+    val id: String = "preview:$tile",
+    val poster: String? = null
 ) {
     val action get() = when {
         episode != null -> "续播第 $episode 集"
@@ -34,3 +36,18 @@ internal val films = listOf(
 internal val history = films.filter { it.progress > 0 }
 internal val movies = films.filter { it.info.endsWith("电影") }
 internal val shows = films.filter { it.episode != null }
+
+internal data class Catalog(
+    val rows: Map<String, List<Film>>,
+    val missing: List<String> = emptyList(),
+    val preview: Boolean = false
+) {
+    val all = rows.values.flatten().distinctBy { it.id }
+    val featured = if (preview) films.take(4) else (rows.values.mapNotNull { it.firstOrNull() } + all)
+        .distinctBy { it.name to it.info }.take(4)
+    val visible = rows.filterValues { it.isNotEmpty() }.mapValues { it.value.take(5) }
+}
+
+internal val samples = Catalog(linkedMapOf(
+    "继续观看" to history, "热门电影" to movies, "热门剧集" to shows, "纪录片" to films.takeLast(1)
+), preview = true)
