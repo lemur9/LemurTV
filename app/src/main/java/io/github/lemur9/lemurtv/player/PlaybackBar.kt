@@ -3,7 +3,10 @@ package io.github.lemur9.lemurtv.player
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.delay
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -27,7 +30,8 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(clock(p.position), 25, bold = true)
-            Label("   /   ${clock(p.duration)}", 22, Color.White.copy(.7f))
+            if (p.duration > 0) Label("   /   ${clock(p.duration)}", 22, Color.White.copy(.7f))
+            if (p.loading && p.error.isEmpty()) BufferIndicator(Modifier.padding(start = 18.dp))
             Spacer(Modifier.weight(1f))
             Label(if (seeking) "←   10 秒   →" else p.syncStatus, 20, Color.White.copy(.73f))
         }
@@ -73,5 +77,24 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun BufferIndicator(modifier: Modifier) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(450)
+        visible = true
+    }
+    if (!visible) return
+    val rotation = rememberInfiniteTransition(label = "buffer").animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(950, easing = LinearEasing)), label = "angle"
+    )
+    Canvas(modifier.size(24.dp).semantics { contentDescription = "视频缓冲中" }) {
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(Color.White.copy(.24f), style = stroke)
+        drawArc(Mint, rotation.value, 105f, false, style = stroke)
     }
 }

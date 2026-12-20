@@ -67,3 +67,9 @@ K990CN，真实站点。Gradle Wrapper 离线构建及 APK 验签通过。ADB �
 - K990CN 实测《隐瞒之事》第 4 集，ExoPlayer 暂停在 06:07。方向键从播放移至更多，打开右侧菜单后底栏收起。返回首页后进入设置 → 弹幕样式 → 字号，确认输入框单独弹出。没有修改原设置。
 - [播放栏](screenshots/playback-bar.jpg)、[更多](screenshots/playback-more.jpg)、[字号编辑](screenshots/settings-editor.jpg)。截图后调整弹幕避让、状态提示及设置默认值显示。
 - 修订版覆盖安装后复查[弹幕样式](screenshots/settings-list.jpg)，字号、透明度与横穿时间均显示具体默认值。
+
+## 2026-12-20 方向键连续浏览与缓冲提示
+
+- K990CN 覆盖安装，首次首页连接较慢且部分栏目失败。遥控器打开《隐瞒之事》，9 集中第 4 集高亮。《兰香如故》47 集，初始显示第 39 集所在范围，左键回到前一屏，再从第 23 集按两次右键到[第 25 集](screenshots/episodes.jpg)。从第 25 集向上回到第 13 集。确认后进入播放，返回后焦点仍在第 13 集。从该处向下两行、向右两格到第 39 集。
+- 测试误选第 13 集后已将第 39 集播放进度恢复至 07:06，页面显示已同步，原始记录只显示到分钟。搜索跨屏、空收藏和部分弹窗返回仍需逐项实测。
+- ./gradlew --offline -Pkotlin.compiler.execution.strategy=in-process assembleDebug 成功。新版覆盖安装后详情历史仍为第 39 集 7 分钟，续播暂停在 07:06。截图时首帧已就绪，未拍到缓冲圆环。

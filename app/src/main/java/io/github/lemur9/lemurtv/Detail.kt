@@ -18,7 +18,7 @@ import io.github.lemur9.lemurtv.player.PlayerScreen
 @Composable
 internal fun Detail(
     film: Film, history: Film?, sync: HistorySync?, search: SearchState, prefs: SharedPreferences,
-    saved: Boolean, toggle: () -> Unit, expired: () -> Unit, back: () -> Unit
+    saved: Boolean, toggle: () -> Unit, expired: () -> Unit
 ) {
     val service = search.service
     val id = "choice:${film.id}"
@@ -29,17 +29,17 @@ internal fun Detail(
     var episode by rememberSaveable { mutableIntStateOf(history?.episode ?: prefs.getInt("episode:$id", 1)) }
     var reverse by rememberSaveable { mutableStateOf(false) }
     var offset by rememberSaveable { mutableIntStateOf(-1) }
-    var attempt by remember { mutableIntStateOf(0) }
+    var resumeGrid by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf("") }
     var result by remember { mutableStateOf(Results()) }
     var direct by remember { mutableStateOf<Source?>(null) }
     val first = remember { FocusRequester() }
-    val chosenButton = remember { FocusRequester() }
+
     val sourceButton = remember { FocusRequester() }
     val summaryButton = remember { FocusRequester() }
     val fromSearch = film.id.startsWith("search:") && search.query.isNotEmpty() &&
-        search.results.sources.any { it.matches(film) } && attempt == 0
-    LaunchedEffect(attempt) {
+        search.results.sources.any { it.matches(film) }
+    LaunchedEffect(Unit) {
         if (service == null) {
             result = Results(loading = false)
             return@LaunchedEffect
@@ -68,10 +68,6 @@ internal fun Detail(
     val entries = selected?.episodes.orEmpty()
     val count = entries.size
     val chosen = episode.coerceIn(1, count.coerceAtLeast(1))
-    var locate by remember { mutableIntStateOf(0) }
-    LaunchedEffect(locate) {
-        if (locate > 0 && count > 0) chosenButton.requestFocus()
-    }
     val summary = selected?.description?.ifBlank { film.intro } ?: film.intro
     val sourceMessage = when {
         service == null -> "离线预览"
@@ -112,7 +108,7 @@ internal fun Detail(
         }
     }
     BackHandler(panel.isNotEmpty()) { closePanel() }
-    LaunchedEffect(Unit) { first.requestFocus() }
+    LaunchedEffect(Unit) { if (!resumeGrid || count == 0) first.requestFocus() }
     Box(Modifier.fillMaxSize()) {
         val backdrop by produceState<String?>(null, film) {
             value = try { Services.backdrop(film, search.service?.api?.server.orEmpty()) }
@@ -125,7 +121,7 @@ internal fun Detail(
             .background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, .64f to Night)))
         Column(Modifier.fillMaxSize().padding(horizontal = 76.dp, vertical = 30.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Action("‹  影片详情", compact = true, onClick = back)
+                Label("影片详情", 22, Muted)
                 Spacer(Modifier.weight(1f))
                 Label(history?.watched.orEmpty(), 23, Mint)
             }
@@ -142,7 +138,6 @@ internal fun Detail(
                 Action(playLabel, Modifier.focusRequester(first)) {
                     if (count == 0) panel = "播放来源" else play(chosen)
                 }
-                if (count > 1) Action("定位选集") { offset = -1; locate++ }
                 Action(if (saved) "★  已收藏" else "☆  收藏", onClick = toggle)
                 Action("全片简介", Modifier.focusRequester(summaryButton)) { panel = "简介" }
             }
@@ -155,34 +150,60 @@ internal fun Detail(
                 }
                 Label(sourceMessage, 21, Muted)
                 Spacer(Modifier.weight(1f))
-                if (service != null) Action("重新查找", compact = true) { attempt++ }
             }
-            val indices = if (reverse) (count downTo 1).toList() else (1..count).toList()
-            val maxPage = ((count - 1) / 24).coerceAtLeast(0)
-            val page = if (offset < 0) indices.indexOf(chosen).coerceAtLeast(0) / 24 else offset.coerceAtMost(maxPage)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("选集   ·   $count 集", 28, bold = true)
-                Spacer(Modifier.weight(1f))
-                if (maxPage > 0) {
-                    Action("上一页", compact = true) { offset = (page - 1).coerceAtLeast(0) }
-                    Label("${page + 1} / ${maxPage + 1}", 22, Muted)
-                    Action("下一页", compact = true) { offset = (page + 1).coerceAtMost(maxPage) }
+            if (count > 0) {
+                val position = if (reverse) count - chosen else chosen - 1
+                val page = (if (offset < 0) position / 24 else offset).coerceAtMost((count - 1) / 24)
+                val base = page * 24
+                val targets = remember { List(24) { FocusRequester() } }
+                var pending by remember { mutableIntStateOf(if (resumeGrid) position else -1) }
+                var highlighted by remember { mutableIntStateOf(-1) }
+                fun number(index: Int) = if (reverse) count - index else index + 1
+                LaunchedEffect(pending, count, page) {
+                    if (pending >= 0) {
+                        val target = pending.coerceAtMost(count - 1)
+                        if (target / 24 == page) targets[target % 24].requestFocus()
+                        pending = -1
+                        resumeGrid = false
+                    }
                 }
-                Action(if (reverse) "↓ 倒序" else "↑ 正序", compact = true) { reverse = !reverse; offset = -1 }
-            }
-            indices.drop(page * 24).take(24).chunked(12).forEach { row ->
-                Row {
-                    row.forEach { number ->
-                        val focus = if (number == chosen) Modifier.focusRequester(chosenButton) else Modifier
-                        Action(number.toString(), focus.width(120.dp), compact = true,
-                            selected = number == chosen, keycap = true) {
-                            play(number)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("选集", 28, bold = true)
+                    Spacer(Modifier.width(18.dp))
+                    Label("共 $count 集", 21, Muted)
+                    if (count > 1) Action(if (reverse) "↓ 倒序" else "↑ 正序", compact = true) {
+                        reverse = !reverse
+                        offset = -1
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (count > 24) Label("${number(base)} – ${number(minOf(base + 23, count - 1))}", 20, Muted)
+                }
+                (base until minOf(base + 24, count)).chunked(12).forEach { row ->
+                    Row {
+                        row.forEach { index ->
+                            val episodeNumber = number(index)
+                            val target = Modifier.width(120.dp).focusRequester(targets[index % 24])
+                                .onFocusChanged {
+                                    if (it.isFocused) highlighted = index
+                                    else if (highlighted == index) highlighted = -1
+                                }.gridNavigation(index, count, 12) { next ->
+                                    if (next / 24 == page) targets[next % 24].requestFocus()
+                                    else {
+                                        highlighted = next
+                                        offset = next / 24
+                                        pending = next
+                                    }
+                                }
+                            Action(episodeNumber.toString(), target, compact = true,
+                                selected = episodeNumber == chosen, keycap = true) {
+                                resumeGrid = true
+                                play(episodeNumber)
+                            }
                         }
                     }
                 }
-            }
-            if (count > 0) {
-                Label("${entries[chosen - 1]}    ·    按确认键播放", 21, Muted)
+                val shown = if (highlighted in base until minOf(base + 24, count)) number(highlighted) else chosen
+                Label(entries[shown - 1], 21, Muted)
             }
         }
         if (panel.isNotEmpty()) {
@@ -192,13 +213,13 @@ internal fun Detail(
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides screenDensity) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
                         val start = remember { FocusRequester() }
-                        Column(Modifier.width(730.dp).fillMaxHeight().background(Night)
+                        Column(Modifier.focusRequester(start).width(730.dp).fillMaxHeight().background(Night)
                             .verticalScroll(rememberScrollState()).padding(42.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Label(panel, 32, bold = true)
                                 Spacer(Modifier.weight(1f))
-                                Action("关闭", Modifier.focusRequester(start), compact = true) { closePanel() }
+
                             }
                             if (panel == "简介") {
                                 summary.ifBlank { "暂无简介" }.chunked(220).forEach { paragraph ->
@@ -206,7 +227,7 @@ internal fun Detail(
                                         modifier = Modifier.focusable())
                                 }
                             } else {
-                                Label(sourceMessage, 22, Muted)
+                                Label(sourceMessage, 22, Muted, modifier = if (choices.isEmpty()) Modifier.focusable() else Modifier)
                                 choices.forEach { source ->
                                     key(source.key) {
                                         val mark = if (source.key == original) " · 上次观看" else ""

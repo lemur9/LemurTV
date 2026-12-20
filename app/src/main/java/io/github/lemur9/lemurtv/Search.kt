@@ -68,7 +68,7 @@ private fun initialIndex(names: List<String>): Map<String, String> {
 }
 
 @Composable
-internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Unit, back: () -> Unit) {
+internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Unit) {
     val initial = remember { FocusRequester() }
     var last by rememberSaveable { mutableStateOf("") }
     val typed = state.input.text.toString().trim()
@@ -94,7 +94,16 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
     val currentPage = if (lastIndex >= 0) lastIndex / 6 else page.coerceAtMost(((cards.size - 1) / 6).coerceAtLeast(0))
     val visible = cards.drop(currentPage * 6).take(6)
     val restore = visible.any { it.id == last }
-    val firstCard = remember { FocusRequester() }
+    val targets = remember { List(6) { FocusRequester() } }
+    val firstCard = targets.first()
+    var pending by remember { mutableStateOf("") }
+    LaunchedEffect(currentPage, pending, cards) {
+        if (pending.isNotEmpty()) {
+            val slot = visible.indexOfFirst { it.id == pending }
+            if (slot >= 0) targets[slot].requestFocus()
+            pending = ""
+        }
+    }
     val filter = remember { FocusRequester() }
     val suggested = remember { FocusRequester() }
     val input = remember { FocusRequester() }
@@ -143,7 +152,6 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                 Action("搜索", selected = true) { page = 0; last = ""; state.submit(typed) }
             }
             Row {
-                Action("‹  返回首页", compact = true, onClick = back)
                 if (state.service != null) Action("手机输入", compact = true) { phone = true }
             }
         }
@@ -178,11 +186,20 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                     result.error.isNotBlank() || result.failures > 0 -> "暂未获取结果，请重试"
                     else -> "没有找到相关影片，试试其他关键词"
                 })
-                visible.chunked(3).forEach { row ->
+                visible.chunked(3).forEachIndexed { line, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        row.forEach { item ->
+                        row.forEachIndexed { column, item ->
                             val focus = if (item.id == last) Modifier.focusRequester(initial) else Modifier
-                            val target = if (item == visible.first()) focus.focusRequester(firstCard) else focus
+                            val slot = line * 3 + column
+                            val target = focus.focusRequester(targets[slot])
+                                .gridNavigation(currentPage * 6 + slot, cards.size, 3) { next ->
+                                    if (next / 6 == currentPage) targets[next % 6].requestFocus()
+                                    else {
+                                        page = next / 6
+                                        last = cards[next].id
+                                        pending = last
+                                    }
+                                }
                             FilmCard(item, false, target.focusProperties {
                                 if (item in visible.take(3)) up = filter
                                 if (item == visible.first()) left = input
@@ -193,14 +210,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                         }
                     }
                 }
-                Row {
-                    if (cards.size > 6) {
-                        Action("上一页", compact = true) { if (currentPage > 0) { page = currentPage - 1; last = "" } }
-                        Label("${currentPage + 1} / ${(cards.size + 5) / 6}", 22, modifier = Modifier.padding(top = 18.dp))
-                        Action("下一页", compact = true) { if (currentPage * 6 + 6 < cards.size) { page = currentPage + 1; last = "" } }
-                    }
-                    if (!result.loading) Action("重新搜索", compact = true) { page = 0; last = ""; state.submit(typed) }
-                }
+                if (cards.size > 6) Label("${currentPage * 6 + 1} – ${currentPage * 6 + visible.size} / ${cards.size}", 20, Muted)
             }
         }
     }

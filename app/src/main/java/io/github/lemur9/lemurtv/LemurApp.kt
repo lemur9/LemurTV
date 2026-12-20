@@ -86,19 +86,19 @@ private fun Browse(account: Account, catalog: Catalog) {
                 it.year().isNotEmpty() && it.year() == target.year())
         }
         Detail(target, record, account.sync, search, local, target.id in favorites, { toggle(target) },
-            account::sessionExpired, ::back)
+            account::sessionExpired)
     } else holder.SaveableStateProvider(page) {
         when (page) {
             "首页" -> Home(catalog, favorites, ::toggle, { page = it }, { film = it })
-            "搜索" -> SearchPage(search, catalog, { film = it }, ::back)
+            "搜索" -> SearchPage(search, catalog, { film = it })
             "设置" -> SettingsCenter(account, catalog, search, ::back)
-            else -> Library(catalog, page, library, { film = it }, ::back)
+            else -> Library(catalog, page, library, { film = it })
         }
     }
 }
 
 @Composable
-private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (Film) -> Unit, back: () -> Unit) {
+private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (Film) -> Unit) {
     val items = when (page) {
         "我的" -> library
         "全部记录" -> catalog.rows["继续观看"].orEmpty()
@@ -124,9 +124,8 @@ private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (
                 }
             }
         }
-        Action("返回首页", if (items.isEmpty()) Modifier.focusRequester(first) else Modifier, onClick = back)
     }
-    LaunchedEffect(Unit) { first.requestFocus() }
+    LaunchedEffect(selected?.id) { if (selected != null) first.requestFocus() }
 }
 
 // Keep the full hero visible until focus crosses the viewport edge.

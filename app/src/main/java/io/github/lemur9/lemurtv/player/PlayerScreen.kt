@@ -196,8 +196,11 @@ internal fun PlayerScreen(
             enable(true)
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
-        val message = p.error.ifEmpty { if (p.loading) "正在缓冲…" else "" }
-        if (message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
+        val message = p.error
+        if (p.loading && message.isEmpty() && p.panel.isEmpty() && !p.visible) {
+            BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
+        }
+        if (!p.loading && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
             Label(p.notice, 21, modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (p.visible) 245.dp else 68.dp)
                 .background(Night.copy(.82f), RoundedCornerShape(24.dp)).padding(22.dp, 10.dp))

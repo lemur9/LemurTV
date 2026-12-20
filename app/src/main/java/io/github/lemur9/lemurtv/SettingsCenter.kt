@@ -148,7 +148,6 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                     finally { saving=false }
                 }
             }
-            Action("取消") { if (!saving) back() }
             Label(message.ifBlank {
                 when (page) {
                     "播放与跳过" -> "在线跳过需 TMDB 密钥，会向 IntroDB 发送影片 ID"

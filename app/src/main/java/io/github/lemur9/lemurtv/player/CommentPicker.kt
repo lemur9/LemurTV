@@ -43,7 +43,6 @@ internal fun CommentPicker(track:CommentTrack, close:()->Unit, matched:()->Unit)
                         rows=emptyList()
                         retry++
                     }
-                    Action(if (id==0L) "关闭" else "返回片单",onClick=::back)
                 }
                 Label(message,21,Muted)
                 LazyColumn(state=scroll,modifier=Modifier.weight(1f)) {

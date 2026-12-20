@@ -47,7 +47,6 @@ internal fun PhoneSearch(service: VideoSearch, expired: () -> Unit, close: () ->
                 Column {
                     Row {
                         Action("刷新站点记录", Modifier.focusRequester(first)) { attempt++ }
-                        Action("返回", onClick = close)
                     }
                     Label(message, 22, Mint, modifier = Modifier.padding(vertical = 18.dp))
                     names.forEach { name ->
