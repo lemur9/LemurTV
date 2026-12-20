@@ -136,11 +136,20 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         throw ApiFailure("二维码已过期，请重新生成")
     }
 
+    suspend fun saveRecord(key: String, record: JSONObject) {
+        val body = JSONObject().put("key", key).put("record", record)
+        val reply = authorized("playrecords", emptyMap(), null, body)
+        if (!reply.optBoolean("success")) throw ApiFailure("进度未保存")
+    }
+
     suspend fun get(path: String, args: Map<String, String> = emptyMap(),
-                    event: ((JSONObject) -> Unit)? = null): JSONObject {
+                    event: ((JSONObject) -> Unit)? = null): JSONObject = authorized(path, args, event, null)
+
+    private suspend fun authorized(path: String, args: Map<String, String>,
+                                   event: ((JSONObject) -> Unit)?, body: JSONObject?): JSONObject {
         val original = session ?: throw Expired()
         try {
-            return request(path, args, auth = original, event = event).json
+            return request(path, args, post = body, auth = original, event = event).json
         } catch (e: ApiFailure) {
             if (e.status != 401) throw e
         }
@@ -152,7 +161,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                     accept(reply, original.account)
                 }
             }
-            return request(path, args, auth = session ?: throw Expired(), event = event).json
+            return request(path, args, post = body, auth = session ?: throw Expired(), event = event).json
         } catch (e: ApiFailure) {
             if (e.status in listOf(401, 403)) throw Expired()
             throw e

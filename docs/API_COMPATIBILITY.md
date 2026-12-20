@@ -21,3 +21,7 @@
 - GET /api/search/ws?q=... 读取 SSE 的 start、source_result、source_error、complete。仅在流接口不可用（404、405 或响应类型不符）时改用同站 GET /api/search?q=...。
 - GET /api/detail?source=...&id=... 读取上次或手选的精确来源。只取来源标识、影片元数据与集名，不请求媒体地址。
 - GET /api/searchhistory 读取同账号搜索词。手机扫码打开站点 /search，用户完成站内搜索后，在电视刷新记录并选词。二维码不含登录令牌，站点必须支持历史同步。
+
+## 观看历史
+
+POST /api/playrecords 提交 key 和 record，复用账号会话与单次续期。key 沿用来源加影片 ID。record 包含一基集号、集数、片名、年份、封面、来源名、搜索词、播放秒数、总秒数和保存时间。成功响应要求 success 为 true。冷启动通过 GET /api/playrecords 回读。

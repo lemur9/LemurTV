@@ -1,7 +1,7 @@
 package io.github.lemur9.lemurtv
 
 import androidx.activity.compose.BackHandler
-import io.github.lemur9.lemurtv.data.normalTitle
+import io.github.lemur9.lemurtv.data.titleKey
 import io.github.lemur9.lemurtv.data.year
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -71,13 +71,21 @@ private fun Browse(account: Account, catalog: Catalog) {
         }
     }
     BackHandler(film != null || page != "首页", ::back)
+    val owner = LocalContext.current as androidx.lifecycle.LifecycleOwner
+    LaunchedEffect(film == null, account.sync) {
+        val history = account.sync ?: return@LaunchedEffect
+        if (film == null) while (true) {
+            kotlinx.coroutines.delay(30000)
+            if (owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) history.refresh()
+        }
+    }
     val target = film
     if (target != null) {
         val record = catalog.rows["继续观看"].orEmpty().find {
-            it.id == target.id || (it.name.normalTitle() == target.name.normalTitle() &&
+            it.id == target.id || (it.titleKey() == target.titleKey() &&
                 it.year().isNotEmpty() && it.year() == target.year())
         }
-        Detail(target, record, search, local, target.id in favorites, { toggle(target) },
+        Detail(target, record, account.sync, search, local, target.id in favorites, { toggle(target) },
             account::sessionExpired, ::back)
     } else holder.SaveableStateProvider(page) {
         when (page) {

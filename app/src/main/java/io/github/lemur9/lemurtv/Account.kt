@@ -12,6 +12,8 @@ import javax.net.ssl.SSLException
 internal class Account(app: Application) : AndroidViewModel(app) {
     private val store = SessionStore(app)
     private var api: MoonApi? = null
+    var sync: HistorySync? = null
+        private set
     private var task: Job? = null
     var catalog by mutableStateOf<Catalog?>(null)
         private set
@@ -81,6 +83,19 @@ internal class Account(app: Application) : AndroidViewModel(app) {
             error = if (data.missing.isEmpty()) "站点暂无可用片单" else "片单加载失败，请检查站点数据源后重试"
         } else {
             catalog = data
+            if (sync == null) {
+                sync = HistorySync(getApplication(), scope, client, viewModelScope) { recent, full ->
+                    val current = catalog
+                    if (api === client && current != null) {
+                        val rows = current.rows.toMutableMap()
+                        rows["继续观看"] = if (full) recent else (recent + rows["继续观看"].orEmpty())
+                            .sortedByDescending { it.savedAt }
+                            .distinctBy { it.titleKey() to it.year() }.take(50)
+                        catalog = current.copy(rows = rows)
+                    }
+                }
+            }
+            sync?.refresh()
         }
     }
 
@@ -101,6 +116,8 @@ internal class Account(app: Application) : AndroidViewModel(app) {
     fun cancelScan() { task?.cancel() }
 
     fun signOut() {
+        sync?.close()
+        sync = null
         api = null
         catalog = null
         error = ""

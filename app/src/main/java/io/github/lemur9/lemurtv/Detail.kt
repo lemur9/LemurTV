@@ -13,17 +13,20 @@ import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
+import io.github.lemur9.lemurtv.player.PlayerScreen
 
 @Composable
 internal fun Detail(
-    film: Film, history: Film?, search: SearchState, prefs: SharedPreferences,
+    film: Film, history: Film?, sync: HistorySync?, search: SearchState, prefs: SharedPreferences,
     saved: Boolean, toggle: () -> Unit, expired: () -> Unit, back: () -> Unit
 ) {
     val service = search.service
     val id = "choice:${film.id}"
-    val original = history?.id?.removePrefix("record:")
+    val original = remember { history?.id?.removePrefix("record:") }
+    var active by remember { mutableStateOf<Source?>(null) }
+    var start by remember { mutableLongStateOf(0) }
     var manual by rememberSaveable { mutableStateOf(prefs.getString(id, null)) }
-    var episode by rememberSaveable { mutableIntStateOf(prefs.getInt("episode:$id", history?.episode ?: 1)) }
+    var episode by rememberSaveable { mutableIntStateOf(history?.episode ?: prefs.getInt("episode:$id", 1)) }
     var reverse by rememberSaveable { mutableStateOf(false) }
     var offset by rememberSaveable { mutableIntStateOf(-1) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -78,11 +81,24 @@ internal fun Detail(
         choices.isEmpty() -> "暂无匹配来源"
         else -> "共 ${choices.size} 个来源"
     }
-    fun choose(index: Int) {
-        val key = selected?.key ?: return
+    fun play(index: Int) {
+        val target = selected ?: return
+        if (sync == null) return
+        start = if (history != null && (history.episode ?: 1) == index &&
+            (history.durationMs <= 0 || history.durationMs - history.positionMs > 5000)) history.positionMs else 0
+        active = target
         episode = index
-        manual = key
-        prefs.edit().putString(id, key).putInt("episode:$id", index).apply()
+    }
+    val playing = active
+    if (playing != null && sync != null) {
+        PlayerScreen(playing, episode, start, choices, sync, { source, number ->
+            manual = source.key
+            direct = source
+            episode = number
+            offset = -1
+            prefs.edit().putString(id, source.key).putInt("episode:$id", number).apply()
+        }) { active = null }
+        return
     }
     var returnFocus by remember { mutableStateOf<FocusRequester?>(null) }
     fun closePanel() {
@@ -111,12 +127,16 @@ internal fun Detail(
                 intro = summary.ifBlank { "暂无简介" }))
             Spacer(Modifier.height(20.dp))
             Row {
-                Action(if (count == 0) "查看来源" else "定位第 $chosen 集", Modifier.focusRequester(first)) {
-                    if (count == 0) panel = "播放来源" else {
-                        offset = -1
-                        locate++
-                    }
+                val playLabel = when {
+                    count == 0 -> "查看来源"
+                    history != null && (history.episode ?: 1) == chosen -> "▶  继续播放"
+                    count == 1 -> "▶  立即播放"
+                    else -> "▶  播放第 $chosen 集"
                 }
+                Action(playLabel, Modifier.focusRequester(first)) {
+                    if (count == 0) panel = "播放来源" else play(chosen)
+                }
+                if (count > 1) Action("定位选集") { offset = -1; locate++ }
                 Action(if (saved) "★  已收藏" else "☆  收藏", onClick = toggle)
                 Action("全片简介", Modifier.focusRequester(summaryButton)) { panel = "简介" }
             }
@@ -150,13 +170,13 @@ internal fun Detail(
                         val focus = if (number == chosen) Modifier.focusRequester(chosenButton) else Modifier
                         Action(number.toString(), focus.width(120.dp), compact = true,
                             selected = number == chosen, keycap = true) {
-                            choose(number)
+                            play(number)
                         }
                     }
                 }
             }
             if (count > 0) {
-                Label("${entries[chosen - 1]}    ·    已支持选集，播放器尚未接入", 21, Muted)
+                Label("${entries[chosen - 1]}    ·    按确认键播放", 21, Muted)
             }
         }
         if (panel.isNotEmpty()) {

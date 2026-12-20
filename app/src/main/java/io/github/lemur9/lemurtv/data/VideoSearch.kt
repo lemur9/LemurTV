@@ -9,6 +9,11 @@ import org.json.JSONObject
 internal fun String.normalTitle() = lowercase().filter { it.isLetterOrDigit() }
 private val yearPattern = Regex("^(?:19|20)[0-9]{2}")
 internal fun Film.year() = yearPattern.find(info)?.value.orEmpty()
+internal fun String.withoutYear(year: String): String {
+    if (year.isBlank() || !endsWith(year)) return this
+    return removeSuffix(year).trim().ifEmpty { this }
+}
+
 internal fun Film.titleKey(): String {
     val base = name.normalTitle()
     val year = year()
@@ -20,6 +25,7 @@ internal data class Source(
     val name: String,
     val film: Film,
     val episodes: List<String>,
+    val urls: List<String>,
     val description: String,
     val weight: Int,
     val douban: String,
@@ -68,7 +74,16 @@ internal class VideoSearch(private val api: MoonApi) {
         val key = "$source+$id"
         val title = text("title").ifEmpty { return null }
         val labels = item.optJSONArray("episodes_titles")
-        val count = item.optJSONArray("episodes")?.length() ?: 0
+        val links = item.optJSONArray("episodes")
+        val count = links?.length() ?: 0
+        val urls = List(count) { index ->
+            val raw = links?.optString(index).orEmpty().trim()
+            when {
+                raw.startsWith("//") -> "https:$raw"
+                raw.startsWith("/") -> api.server + raw
+                else -> raw
+            }
+        }
         val episodes = List(count) { index ->
             labels?.optString(index)?.takeIf { it.isNotBlank() } ?: "第 ${index + 1} 集"
         }
@@ -85,7 +100,7 @@ internal class VideoSearch(private val api: MoonApi) {
         val info = listOf(text("year"), type.ifBlank { kind })
             .filter(String::isNotBlank).joinToString("    ·    ")
         val film = Film(0, title, "", info, description, id = "record:$key", poster = images.cover(text("poster")))
-        return Source(key, text("source_name").ifBlank { source }, film, episodes, description,
+        return Source(key, text("source_name").ifBlank { source }, film, episodes, urls, description,
             item.optInt("weight"), text("douban_id").takeUnless { it == "0" }.orEmpty(), kind)
     }
 

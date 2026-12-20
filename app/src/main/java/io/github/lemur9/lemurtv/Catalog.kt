@@ -12,7 +12,10 @@ internal data class Film(
     val id: String = "preview:$tile",
     val poster: String? = null,
     val searchTitle: String = name,
-    val resultHint: String = ""
+    val resultHint: String = "",
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val savedAt: Long = 0
 ) {
     val action get() = when {
         episode != null -> "续播第 $episode 集"

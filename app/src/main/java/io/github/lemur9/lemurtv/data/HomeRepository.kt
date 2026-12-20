@@ -39,23 +39,27 @@ internal class HomeRepository(private val api: MoonApi) {
         }.distinctBy { it.id }
     }
 
-    private suspend fun records(): List<Film> {
-        val records = api.get("playrecords")
+    suspend fun records(): List<Film> {
+        return parseRecords(api.get("playrecords"))
+    }
+
+    fun parseRecords(records: JSONObject): List<Film> {
         return records.keys().asSequence().mapNotNull { key ->
             val item = records.optJSONObject(key) ?: return@mapNotNull null
             if (item.text("origin") == "live") return@mapNotNull null
-            val name = item.text("title").ifBlank { return@mapNotNull null }
             val year = item.text("year")
+            val name = item.text("title").withoutYear(year).ifBlank { return@mapNotNull null }
             val total = item.optLong("total_time")
             val time = item.optLong("play_time").coerceAtLeast(0)
             val progress = if (total > 0) (time.toFloat() / total).coerceIn(0f, 1f) else 0f
             val episode = item.optInt("index").takeIf { it > 0 && item.optInt("total_episodes") > 1 }
             val watched = (episode?.let { "第 $it 集 · " } ?: "") + "已看 ${time / 60} 分钟"
             val film = Film(0, name, "", year, item.text("source_name"), progress, watched, episode,
-                "record:$key", cover(item.text("cover")), searchTitle = item.text("search_title").ifBlank { name })
+                "record:$key", cover(item.text("cover")), searchTitle = item.text("search_title").withoutYear(year).ifBlank { name },
+                positionMs = time * 1000, durationMs = total * 1000, savedAt = item.optLong("save_time"))
             item.optLong("save_time") to film
         }.sortedByDescending { it.first }.map { it.second }
-            .distinctBy { it.name to it.info }.take(50).toList()
+            .distinctBy { it.titleKey() to it.year() }.take(50).toList()
     }
 
     suspend fun load(): Catalog = coroutineScope {
