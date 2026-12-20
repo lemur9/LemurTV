@@ -1,22 +1,35 @@
 package io.github.lemur9.lemurtv.player
 
-/** A confirmed mark may recur at a different position or with different neighbouring segments. */
-internal class AdIndex(rules: List<String>) {
-    private val durations = mutableMapOf<String, MutableSet<Long>>()
-
-    init {
-        for (rule in rules) {
-            val times = rule.substringBefore('|').split(',')
-            val hashes = rule.substringAfter('|').split(':')
-            if (times.size != hashes.size || times.size !in 1..30) continue
-            hashes.forEachIndexed { i, hash ->
-                val duration = times[i].toLongOrNull() ?: return@forEachIndexed
-                if (duration > 0 && hash.length == 64) {
-                    durations.getOrPut(hash) { mutableSetOf() }.add(duration)
-                }
-            }
+/** Times in the UI refer to the edited video. Server history refers to the original stream. */
+internal class AdIndex(private val removed: List<LongRange> = emptyList()) {
+    fun display(original: Long): Long {
+        var result = original
+        for (span in removed) {
+            if (original <= span.first) break
+            result -= minOf(original,span.last+1) - span.first
         }
+        return result
     }
 
-    fun matches(hash: String?, duration: Long) = hash != null && durations[hash]?.contains(duration) == true
+    fun original(display: Long): Long {
+        var result = display
+        for (span in removed) {
+            if (result < span.first) break
+            result += span.last - span.first + 1
+        }
+        return result
+    }
+
+    val removedMs = removed.sumOf { it.last - it.first + 1 }
+}
+
+internal data class AdPattern(val lengths: List<Long>, val hashes: List<String>) {
+    companion object {
+        fun parse(value: String): AdPattern? {
+            val lengths = value.substringBefore('|').split(',').map { it.toLongOrNull() ?: return null }
+            val hashes = value.substringAfter('|').split(':')
+            if (lengths.size !in 1..30 || lengths.size != hashes.size || hashes.any { it.length != 64 }) return null
+            return AdPattern(lengths,hashes)
+        }
+    }
 }

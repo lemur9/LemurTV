@@ -50,12 +50,9 @@ internal class Playback(
         notice = ""
     }
 
-    fun monitorAds(): Boolean {
-        val media = engine as? Media3Engine ?: return false
-        if (released || !rendered || panel.isNotEmpty() || error.isNotEmpty() || !media.ads.watching || !media.playWhenReady) return false
-        media.ads.check(media)
-        return true
-    }
+    fun original(ms: Long): Long = (engine as? Media3Engine)?.timeline?.original(ms) ?: ms
+    fun display(ms: Long): Long = (engine as? Media3Engine)?.timeline?.display(ms) ?: ms
+    fun resumePoint() = if (rendered) original(engine.currentPosition) else position
 
     fun tick() {
         if (released) return
@@ -80,8 +77,8 @@ internal class Playback(
         if (total <= 0 || time < 1000 || lastSaved == time / 1000) return
         lastSaved = time / 1000
         lastWrite = android.os.SystemClock.elapsedRealtime()
-        positions[episode] = time
-        sync.save(source, episode, time, total)
+        positions[episode] = original(time)
+        sync.save(source, episode, original(time), original(total))
     }
 
     fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true) {
@@ -141,7 +138,7 @@ internal class Playback(
                 it.key == current.key && it.group == current.group &&
                     it.episodes.getOrNull(number - 1) == current.episodes[number - 1]
             }
-            load(same ?: current, number, position)
+            load(same ?: current, number, if (rendered) original(position) else position)
         }
     }
 
@@ -155,7 +152,7 @@ internal class Playback(
 
     fun switchEngine() {
         val old = engine
-        val resume = if (rendered && error.isEmpty()) old.currentPosition else position
+        val resume = resumePoint()
         val autoplay = old.playWhenReady || error.isNotEmpty()
         save()
         rendered = false
@@ -172,7 +169,7 @@ internal class Playback(
 
     fun toggle() {
         when {
-            error.isNotEmpty() -> load(source, episode, position)
+            error.isNotEmpty() -> load(source, episode, if (rendered) original(position) else position)
             engine.ended -> load(source, episode, 0)
             engine.playWhenReady -> engine.pause()
             else -> engine.play()

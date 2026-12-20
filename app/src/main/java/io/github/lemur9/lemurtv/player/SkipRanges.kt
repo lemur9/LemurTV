@@ -24,14 +24,16 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
             .filter { it.start>=0 && it.end>it.start && it.end<=total && it.end-it.start<total/2 }
             .distinct()
     }
-    fun menu(total:Long):List<String> {
+    fun menu(p: Playback):List<String> {
+        val total = p.original(p.duration)
         val active=segments(total)
+        fun tail(ms: Long) = p.duration - p.display(total - ms)
         return listOf("本线路自动跳过    "+if (enabled) "开" else "关",
-            "片头起点    "+clock(points[0]),"片头终点    "+clock(points[1]),
-            "片尾起点    剩余 "+clock(points[2]),"片尾终点    剩余 "+clock(points[3]),
+            "片头起点    "+clock(p.display(points[0])),"片头终点    "+clock(p.display(points[1])),
+            "片尾起点    剩余 "+clock(tail(points[2])),"片尾终点    剩余 "+clock(tail(points[3])),
             if (confirm) "再次确认清除本线路标记" else "清除本线路标记",
             if (active.isEmpty()) "暂无有效区间" else "本集有效区间   ·   ${active.size}",
-            status)+active.map { "${it.name}    ${clock(it.start)} – ${clock(it.end)}" }
+            status)+active.map { "${it.name}    ${clock(p.display(it.start))} – ${clock(p.display(it.end))}" }
     }
     fun change(index:Int, direction:Int, p:Playback) {
         val reset=confirm
@@ -43,11 +45,15 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
             }
             in 1..4 -> {
                 if (p.duration<=0) return
-                val current=p.engine.currentPosition
-                val value=if (direction==0) {
-                    if (index<=2) current else p.duration-current
-                } else points[index-1]+direction*1000L
-                val ms=value.coerceIn(0,p.duration)/1000*1000
+                val total = p.original(p.duration)
+                val fromEnd = index > 2
+                val marker = points[index-1]
+                val shown = if (fromEnd) p.duration - p.display(total-marker) else p.display(marker)
+                val current = p.engine.currentPosition
+                val value = if (direction != 0) shown + direction * 1000L
+                    else if (fromEnd) p.duration-current else current
+                val edited = value.coerceIn(0,p.duration) / 1000 * 1000
+                val ms = if (fromEnd) total - p.original(p.duration-edited) else p.original(edited)
                 points=points.toMutableList().apply { set(index-1,ms) }
                 prefs.edit().putLong("$key:${index-1}",ms).apply()
             }
@@ -61,11 +67,11 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
     }
     fun check(p:Playback) {
         if (!enabled || !p.playing || p.loading || p.panel.isNotEmpty() || !p.engine.seekable) return
-        val now=p.engine.currentPosition
-        val target=segments(p.duration).firstOrNull { now in it.start until it.end && it !in used } ?: return
+        val now=p.original(p.engine.currentPosition)
+        val target=segments(p.original(p.duration)).firstOrNull { now in it.start until it.end && it !in used } ?: return
         used.add(target)
-        p.engine.seekTo(target.end)
-        p.position=target.end
+        p.position=p.display(target.end)
+        p.engine.seekTo(p.position)
         p.notice="已跳过${target.name}"
         android.util.Log.i("LemurPlayback","skip ${target.name} $now -> ${target.end}")
     }

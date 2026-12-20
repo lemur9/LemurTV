@@ -35,7 +35,7 @@ private val labels = mapOf(
     "bgm" to "Bangumi API 反代 · 留空使用官方接口", "bgmRoute" to "Bangumi 图片源与详情补图",
     "bgmImage" to "Bangumi 自定义图片反代", "decoder" to "ExoPlayer 解码优先级",
     "buffer" to "点播预加载", "proxy" to "M3U8 代理 · 完整播放链接将发给此地址（支持 {url}）",
-    "ads" to "自动跳过已标记广告", "intro" to "在线片头片尾 · 需 TMDB 密钥，向 IntroDB 发送影片 ID",
+    "ads" to "直接移除已标记广告", "intro" to "在线片头片尾 · 需 TMDB 密钥，向 IntroDB 发送影片 ID",
     "season" to "未标明季数时使用第几季 · 1–99，默认 1",
     "mode" to "弹幕模式","dan" to "弹幕服务地址 · 留空用本站", "token" to "danmu_api 路径令牌",
     "offset" to "全局延迟 · 毫秒，支持负数", "area" to "显示区域", "density" to "密度",

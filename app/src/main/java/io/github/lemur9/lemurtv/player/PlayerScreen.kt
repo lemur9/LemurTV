@@ -65,7 +65,7 @@ internal fun PlayerScreen(
         "下一集","选集","换源","${p.speed}×","弹幕","更多")
     val items = when (p.panel) {
         "更多" -> listOf("片头片尾","标记广告","播放信息",if (p.engine is Media3Engine) "切换到 MPV" else "切换到 ExoPlayer","退出播放")
-        "片头片尾" -> ranges.menu(p.duration)
+        "片头片尾" -> ranges.menu(p)
         "弹幕" -> if (track==null) emptyList() else listOf(
             "显示弹幕    "+if (show) "开" else "关","手动搜索与选集",
             "本集延迟    ${track.offset} ms","清除本集手动匹配","重新加载",
@@ -115,7 +115,7 @@ internal fun PlayerScreen(
                 cursor = cursor.coerceAtMost((ads?.menu()?.lastIndex ?: 0).coerceAtLeast(0))
             }
             "选集" -> p.switchEpisode(cursor + 1)
-            "换源" -> options.getOrNull(cursor)?.let { p.load(it, p.episode, if (p.duration > 0) p.engine.currentPosition else p.position, p.engine.playWhenReady || p.error.isNotEmpty()) }
+            "换源" -> options.getOrNull(cursor)?.let { p.load(it, p.episode, p.resumePoint(), p.engine.playWhenReady || p.error.isNotEmpty()) }
             "倍速" -> {
                 p.speed = speeds[cursor]
                 p.engine.setPlaybackSpeed(p.speed)
@@ -193,16 +193,14 @@ internal fun PlayerScreen(
     LaunchedEffect(p) {
         focus.requestFocus()
         val lifecycle = (context as LifecycleOwner).lifecycle
-        var nextTick = 0L
         while (true) {
-            val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            val monitoring = foreground && p.monitorAds()
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (foreground && now >= nextTick) {
-                p.tick()
-                nextTick = now + 380
-            }
-            delay(if (monitoring) 80L else 400L)
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) p.tick()
+            delay(400)
+        }
+    }
+    LaunchedEffect(ads, ads?.reload) {
+        if (ads?.reload == true) {
+            p.load(p.source, p.episode, p.resumePoint(), p.engine.playWhenReady)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)

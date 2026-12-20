@@ -91,3 +91,11 @@ K990CN，真实站点。Gradle Wrapper 离线构建及 APK 验签通过。ADB �
 - 复测版 ./gradlew --offline -Pkotlin.compiler.execution.strategy=in-process assembleDebug 成功并 adb install -r。进程 26631 在电影天堂返回 IO_BAD_HTTP_STATUS 后仍停留在第 4 集 04:42，界面提供[手动重试](screenshots/manual-retry.jpg)，没有自动换源。
 - HTTP 403 两次，重新打开同一部第 4 集同一线路后正常。未重新标记，进程 26631 从 282000 ms 续播，命中 296646 → 315507，第 75 片起跳。05:28 [再次播放](screenshots/ad-reuse.jpg)累计渲染 684 帧、丢帧 4、再缓冲 0。短时样本不代表全部影片，尚未验证跨剧或跨线路的相同分片。
 - 随后修改手动重试，在当前线路限时获取同来源同集地址。HTTP 403 仍可能由服务端拒绝，最终覆盖安装进程 26632 起播与手动重试均收到 IO_BAD_HTTP_STATUS，没有改变来源。重新进入详情页后电影天堂首帧 position=68000，暂停在 01:08，测试前为 01:07。
+
+## K990CN 播放前直接移除广告
+
+本次替代此前的广告快进机制。./gradlew --offline -Pkotlin.compiler.execution.strategy=in-process assembleDebug 成功并覆盖安装。复用本机已有指纹，未重新标记。
+
+- 《隐瞒之事》第 4 集，电影天堂。进程 26633 报告原清单 2223173332 微秒，移除 5 片、保留 550 片，ExoPlayer 实际时长 2204106 毫秒。总时长从 37:03 缩短至 36:44。
+- 从[04:48](screenshots/cut-before.jpg)播放 13 秒至[05:01](screenshots/cut-after.jpg)，片头画面接续。368 帧、0 丢帧、0 再缓冲，未执行广告 seek。未单独核对音频接缝及其他片源。
+- 最终调试包已构建并覆盖安装。电影天堂同集续播多次返回 HTTP 403，重启后仍报 IO_BAD_HTTP_STATUS，未自动换源。读到原片进度 05:20，未能验证裁剪后 05:01 的续播画面或恢复测试前约 01:08 的进度。

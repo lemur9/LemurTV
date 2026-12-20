@@ -1,6 +1,7 @@
 package io.github.lemur9.lemurtv.player
 
 import android.content.Context
+import kotlinx.coroutines.*
 import io.github.lemur9.lemurtv.Services
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -44,7 +45,13 @@ internal interface VideoEngine {
 internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
     VideoEngine, Player.Listener {
     private val hashes = SegmentHashes()
-    private val media = mediaClient().addInterceptor(hashes).build()
+    private val edited = EditedPlaylist()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var preparation: Job? = null
+    var timeline = AdIndex()
+        private set
+    private val verifier = mediaClient().build()
+    private val media = verifier.newBuilder().addInterceptor(edited).addInterceptor(hashes).build()
     private val decoder = Services["decoder"]
     private val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         .setMediaCodecSelector { mime, secure, tunnel ->
@@ -71,7 +78,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         .setHandleAudioBecomingNoisy(true)
         .build().also { it.addListener(this) }
 
-    val ads = AdMarks(context, media, hashes) { (player.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist }
+    val ads = AdMarks(context, verifier, hashes) { (player.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist }
     override val name = "ExoPlayer"
     override val currentPosition get() = player.currentPosition
     override val duration get() = player.duration
@@ -83,6 +90,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     private var rendered = false
     private var seeking = false
     override val diagnostics get() = listOf(
+        "广告移除  ${timeline.removedMs / 1000.0} 秒",
         "视频  ${player.videoFormat?.sampleMimeType ?: "—"}   ${player.videoFormat?.width ?: 0} × ${player.videoFormat?.height ?: 0}",
         "音频  ${player.audioFormat?.sampleMimeType ?: "—"}",
         "已渲染 ${player.videoDecoderCounters?.renderedOutputBufferCount ?: 0} 帧    再缓冲 $stalls 次    丢帧 ${player.videoDecoderCounters?.droppedBufferCount ?: 0}"
@@ -102,11 +110,27 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         stalls = 0
         rendered = false
         seeking = false
+        preparation?.cancel()
+        player.stop()
+        player.clearMediaItems()
+        edited.clear()
+        timeline = AdIndex()
+        val cached = if (ads.reload) hashes.values.toMap() else emptyMap()
         ads.reset()
-        player.setMediaItem(item, start)
         player.setPlaybackSpeed(speed)
         player.playWhenReady = autoplay
-        player.prepare()
+        events.buffering(true)
+        val patterns = ads.patterns()
+        preparation = scope.launch {
+            if (hls && patterns.isNotEmpty()) {
+                timeline = edited.prepare(verifier, target, patterns) { address ->
+                    cached[address] ?: ads.downloadHash(address)
+                }
+            }
+            ensureActive()
+            player.setMediaItem(item, timeline.display(start))
+            player.prepare()
+        }
     }
 
     override fun onRenderedFirstFrame() {
@@ -130,6 +154,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {
+        scope.cancel()
         ads.close()
         player.removeListener(this)
         player.release()

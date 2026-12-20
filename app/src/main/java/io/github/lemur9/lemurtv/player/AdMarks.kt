@@ -21,26 +21,21 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
     private var last by mutableIntStateOf(-1)
     private var status by mutableStateOf("")
     private var confirm by mutableIntStateOf(-1)
-    private var index = AdIndex(rules)
     private var saving by mutableStateOf(false)
     private var root: HttpUrl? = null
     private val urls = mutableMapOf<Int,HttpUrl?>()
-    private var skippedUntil = -1L
-    private var lastJump = 0L
-    private var positionIndex = -1
-    private var previousHashCount = -1
-    private var target = -1L
-    init { hashes.active = enabled }
+    var reload by mutableStateOf(false)
+        private set
+    fun patterns() = if (enabled) rules.mapNotNull(AdPattern::parse) else emptyList()
+    init { hashes.active = true }
 
     fun reset() {
         scope.coroutineContext.cancelChildren()
+        reload = false
         hashes.reset()
         saving = false
         urls.clear()
         root = null
-        skippedUntil = -1L
-        positionIndex = -1
-        target = -1L
         confirm = -1
         segments = emptyList()
         first = -1
@@ -84,7 +79,6 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
         }
         status = "确认标记 ${last-first+1} 个分片"
     }
-    val watching get() = enabled && rules.isNotEmpty()
 
     private fun end(i: Int) = segments[i].run { (relativeStartTimeUs + durationUs + 999) / 1000 }
     private fun signature(i: Int, j: Int) = (i..j).joinToString(",") { segments[it].durationUs.toString() }
@@ -94,7 +88,7 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
             add("终点   ‹   ${clock(end(last))}   ›   #${last+1}")
         }
         add(status)
-        add("自动跳过   " + if (enabled) "开启" else "关闭")
+        add("直接移除   " + if (enabled) "开启" else "关闭")
         rules.forEachIndexed { i, rule ->
             add(if (confirm == i) "再按确认删除 #${i+1}" else "删除 #${i+1}   ${rule.substringBefore('|').split(',').size} 分片   ${rule.takeLast(6)}")
         }
@@ -107,10 +101,7 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
     }
     private fun write(next: List<String>) {
         rules = next.distinct()
-        index = AdIndex(rules)
-        positionIndex = -1
         prefs.edit().putStringSet("marks", rules.toSet()).apply()
-        hashes.active = enabled
     }
     fun select(row: Int) {
         if (saving) return
@@ -127,15 +118,15 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
                     else {
                         val duplicate = rule in rules
                         if (!duplicate) write(rules + rule)
-                        status = if (duplicate) "指纹已存在" else "已保存，返回继续播放"
+                        status = if (duplicate) "指纹已存在" else "已保存"
+                        reload = enabled
                         android.util.Log.i("LemurAds","saved parts=${b-a+1} rules=${rules.size}")
                     }
                 }
             }
             index == 1 -> {
-                positionIndex = -1
                 enabled = !enabled
-                hashes.active = enabled
+                reload = true
                 prefs.edit().putBoolean("enabled",enabled).apply()
             }
             index >= 2 && index-2 in rules.indices -> {
@@ -143,6 +134,7 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
                     write(rules - rules[confirm])
                     confirm = -1
                     status = "已删除"
+                    reload = enabled
                 } else confirm = index-2
             }
         }
@@ -168,7 +160,7 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
         }
     }
 
-    private suspend fun downloadHash(address: HttpUrl): String = suspendCancellableCoroutine { cont ->
+    suspend fun downloadHash(address: HttpUrl): String = suspendCancellableCoroutine { cont ->
         val call = client.newCall(Request.Builder().url(address).header("User-Agent","LemurTV/0.1 Media3").build())
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -195,30 +187,4 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
         })
     }
 
-    private fun matches(i: Int): Boolean {
-        val address = url(i) ?: return false
-        return index.matches(hashes.values[address],segments[i].durationUs)
-    }
-
-    fun check(engine: Media3Engine) {
-        if (!enabled || rules.isEmpty() || !engine.playWhenReady || !engine.seekable) return
-        val ms = engine.currentPosition
-        val current = locate(ms)
-        if (current < 0) return
-        val count = hashes.values.size
-        if (current != positionIndex || previousHashCount != count) {
-            positionIndex = current
-            previousHashCount = count
-            var i = current
-            while (i < segments.size && matches(i)) i++
-            target = if (i > current) end(i-1) else -1
-        }
-        if (target <= ms || target > engine.duration) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (skippedUntil == target && now - lastJump < 1600) return
-        lastJump = now
-        skippedUntil = target
-        engine.seekTo(target)
-        android.util.Log.i("LemurAds","skip $ms -> $target first=${current+1}")
-    }
 }

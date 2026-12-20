@@ -189,7 +189,7 @@ internal fun Comments(p: Playback, track: CommentTrack) {
         }
     }
     Canvas(Modifier.fillMaxSize()) {
-        val now = time-offset
+        val now = p.original(time)-offset
         paint.textSize = font*density
         paint.setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
         paint.color = android.graphics.Color.WHITE
