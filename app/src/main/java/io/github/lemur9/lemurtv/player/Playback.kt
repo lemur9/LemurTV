@@ -9,9 +9,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal class Playback(
     private val context: Context, initial: Source, index: Int, resume: Long,
-    private val sync: HistorySync, private val changed: (Source, Int) -> Unit
+    private val sync: HistorySync, private val scans: AdPreparation, private val changed: (Source, Int) -> Unit
 ) : VideoEngine.Events {
-    var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this))
+    var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this, scans))
         private set
     private var switching = false
     private var retry: Job? = null
@@ -79,6 +79,12 @@ internal class Playback(
         lastWrite = android.os.SystemClock.elapsedRealtime()
         positions[episode] = original(time)
         sync.save(source, episode, original(time), original(total))
+    }
+
+    fun switchSource(target: Source) {
+        load(target, episode, resumePoint(), engine.playWhenReady || error.isNotEmpty())
+        // Choice belongs to the user even if the new stream stalls before its first frame.
+        if (source === target && episode in 1..target.urls.size) changed(target, episode)
     }
 
     fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true) {
@@ -157,7 +163,7 @@ internal class Playback(
         save()
         rendered = false
         old.release()
-        engine = if (old is Media3Engine) MpvEngine(context, this) else Media3Engine(context, this)
+        engine = if (old is Media3Engine) MpvEngine(context, this) else Media3Engine(context, this, scans)
         switching = true
         load(source, episode, resume, autoplay)
     }

@@ -21,12 +21,12 @@ internal fun Detail(
     saved: Boolean, toggle: () -> Unit, expired: () -> Unit
 ) {
     val service = search.service
-    val id = "choice:${film.id}"
+    val choice = remember(film.id) { SourceChoice(prefs, film, history) }
     val original = remember { history?.id?.removePrefix("record:") }
     var active by remember { mutableStateOf<Source?>(null) }
     var start by remember { mutableLongStateOf(0) }
-    var manual by rememberSaveable { mutableStateOf(prefs.getString(id, null)) }
-    var episode by rememberSaveable { mutableIntStateOf(history?.episode ?: prefs.getInt("episode:$id", 1)) }
+    var manual by rememberSaveable { mutableStateOf(choice.selected) }
+    var episode by rememberSaveable { mutableIntStateOf(history?.episode ?: choice.episode) }
     var reverse by rememberSaveable { mutableStateOf(false) }
     var offset by rememberSaveable { mutableIntStateOf(-1) }
     var resumeGrid by remember { mutableStateOf(false) }
@@ -48,10 +48,13 @@ internal fun Detail(
             coroutineScope {
                 val preferred = manual ?: original
                 if (preferred != null) launch {
-                    try { direct = service.detail(preferred) }
+                    try {
+                        val fetched = service.detail(preferred)
+                        if (direct == null && (manual ?: original) == preferred) direct = fetched
+                    }
                     catch (e: CancellationException) { throw e }
                     catch (e: Expired) { throw e }
-                    catch (_: Exception) { direct = null }
+                    catch (_: Exception) { /* Keep a later manual selection. */ }
                 }
                 if (!fromSearch) service.find(film.searchTitle).collect { result = it }
             }
@@ -96,14 +99,21 @@ internal fun Detail(
         active = target
         episode = index
     }
+    val scanScope = rememberCoroutineScope()
+    val scans = remember { AdPreparation(scanScope) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (active == null) {
+        val url = selected?.urls?.getOrNull(chosen - 1)
+        LaunchedEffect(url) { scans.warm(context, url) }
+    }
     val playing = active
     if (playing != null && sync != null) {
-        PlayerScreen(playing, episode, start, choices, timing, sync, service?.api, { source, number ->
+        PlayerScreen(playing, episode, start, choices, timing, sync, service?.api, scans, { source, number ->
             manual = source.key
             direct = source
             episode = number
             offset = -1
-            prefs.edit().putString(id, source.key).putInt("episode:$id", number).apply()
+            choice.save(source, number)
         }) { active = null }
         return
     }
@@ -250,7 +260,7 @@ internal fun Detail(
                                             direct = source
                                             episode = episode.coerceIn(1,source.episodes.size)
                                             offset = -1
-                                            prefs.edit().putString(id, source.key).putInt("episode:$id", episode).apply()
+                                            choice.save(source, episode)
                                             closePanel()
                                         }
                                     }

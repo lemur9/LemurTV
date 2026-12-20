@@ -29,6 +29,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     var selected by mutableLongStateOf(prefs.getLong(key,0))
     var label by mutableStateOf(prefs.getString("title$key","").orEmpty())
     var offset by mutableIntStateOf(prefs.getInt("delay$key",0))
+    val offsetLabel get() = secondsLabel(offset)
     var revision by mutableIntStateOf(0)
     var status by mutableStateOf("")
     fun adjust(ms:Int) {
@@ -39,10 +40,6 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         selected=id
         label=title
         prefs.edit().putLong(key,id).putString("title$key",title).apply()
-        revision++
-    }
-    fun reload() {
-        commentCache.evictAll()
         revision++
     }
     suspend fun search(word:String)=query("search","keyword",word,"search/anime").entries("animes")
@@ -72,9 +69,9 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             }
         }
     }
-    suspend fun load(lanes:Int,manual:Long):List<Line> {
-        if (manual>0) return lines(manual,lanes)
-        if (Services["mode"]=="手动") return emptyList()
+    suspend fun load(automatic:Boolean,manual:Long):List<Line> {
+        if (manual>0) return lines(manual)
+        if (!automatic) return emptyList()
         val title = source.film.name.withoutYear(source.film.year())
         val year = source.film.year()
         val (base,season)=seasonTitle(title)
@@ -101,64 +98,68 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             } ?: episodes.singleOrNull()?.takeIf { number==1 && source.episodes.size==1 } ?: continue
             val eid = entry.optLong("episodeId")
             if (eid<=0) continue
-            val result=lines(eid,lanes)
+            val result=lines(eid)
             if (result.isNotEmpty()) return result
         }
         return emptyList()
     }
-    private suspend fun lines(eid:Long,lanes:Int):List<Line> {
+    private suspend fun lines(eid:Long):List<Line> {
         val tag=LineKey(api,key,number,eid)
         commentCache.get(tag)?.let { return it }
         val raw = query("comment","episodeId","$eid","comment/$eid").entries("comments")
         if (raw.isEmpty()) return emptyList()
-        val free = LongArray(lanes)
-        val last=LongArray(lanes) { -30000L }
-        val travel=Services["travel"].toLongOrNull() ?: 8
-        val interval=travel * when (Services["density"]) {
-            "密集" -> 160L
-            "稀疏" -> 900L
-            else -> 480L
-        }
-        val blocked=Services["block"].split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
-        val avoid=Services["overlap"]!="关闭"
-        val width=Services["size"].toIntOrNull() ?: 26
         return raw.mapNotNull {
             val time = it.optString("p").substringBefore(',').toDoubleOrNull() ?: return@mapNotNull null
             val text = it.optString("m").trim().replace('\n',' ').take(32)
-            if (text.isBlank() || blocked.any { word -> text.contains(word,true) } || !time.isFinite() || time < 0) null else (time*1000).toLong() to text
-        }.sortedBy { it.first }.mapNotNull { (t,s) ->
-            val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
-            val lane = free.indices.filter { free[it]<=t && (!avoid || last[it]+safe<=t) }.minByOrNull { free[it] } ?: -1
-            if (lane < 0) null else {
-                free[lane] = t+maxOf(interval,safe)
-                last[lane]=t
-                Line(t,s,lane)
-            }
-        }.also { commentCache.put(tag,it) }
+            if (text.isBlank() || !time.isFinite() || time < 0) null else Line((time*1000).toLong(),text,0)
+        }.sortedBy { it.ms }.also { commentCache.put(tag,it) }
+    }
+}
+
+private fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
+                    words: String, avoid: Boolean, width: Int): List<Line> {
+    val free = LongArray(lanes)
+    val last=LongArray(lanes) { -30000L }
+    val interval=travel * when (density) {
+        "密集" -> 160L
+        "稀疏" -> 900L
+        else -> 480L
+    }
+    val blocked=words.split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
+    return raw.mapNotNull { (t,s) ->
+        if (blocked.any { s.contains(it,true) }) return@mapNotNull null
+        val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
+        val lane = free.indices.filter { free[it]<=t && (!avoid || last[it]+safe<=t) }.minByOrNull { free[it] } ?: -1
+        if (lane < 0) null else {
+            free[lane] = t+maxOf(interval,safe)
+            last[lane]=t
+            Line(t,s,lane)
+        }
     }
 }
 
 @Composable
-internal fun Comments(p: Playback, track: CommentTrack) {
-    val height=when (Services["area"]) {
+internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
+    val height=when (style["area"]) {
         "上三分之一" -> 300
         "上半屏" -> 450
         "上四分之三" -> 675
         else -> 900
     }
-    val font = Services["size"].toIntOrNull() ?: 26
-    val lanes = minOf(Services["lanes"].toIntOrNull() ?: 5,(height/(1.35f*font)).toInt().coerceAtLeast(1))
+    val font = style["size"].toIntOrNull() ?: 26
+    val lanes = minOf(style["lanes"].toIntOrNull() ?: 5,(height/(1.35f*font)).toInt().coerceAtLeast(1))
     DisposableEffect(track) { onDispose { if (p.notice.contains("弹幕")) p.notice="" } }
     val episode = p.episode
-    var lines by remember(track,track.revision) { mutableStateOf(emptyList<Line>()) }
+    val automatic = style["mode"] != "手动"
+    var raw by remember(track,track.revision,automatic) { mutableStateOf(emptyList<Line>()) }
     val manual=track.selected
-    LaunchedEffect(track,track.revision) {
+    LaunchedEffect(track,track.revision,automatic) {
         track.status = "正在匹配弹幕…"
         p.notice = track.status
         try {
-            lines = withContext(Dispatchers.Default) { track.load(lanes,manual) }
-            android.util.Log.i("LemurPlayback", "comments=${lines.size} episode=$episode")
-            p.notice = if (lines.isEmpty()) "暂无弹幕，请在弹幕面板手动匹配" else "已加载 ${lines.size} 条弹幕"
+            raw = withContext(Dispatchers.Default) { track.load(automatic,manual) }
+            android.util.Log.i("LemurPlayback", "comments=${raw.size} episode=$episode")
+            p.notice = if (raw.isEmpty()) "暂无弹幕，请在弹幕面板手动匹配" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             val reason = (e as? ApiFailure)?.reason ?: e.javaClass.simpleName
@@ -170,28 +171,47 @@ internal fun Comments(p: Playback, track: CommentTrack) {
         delay(3200)
         if (message == p.notice) p.notice = ""
     }
-    if (lines.isEmpty()) return
-    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true } }
-    val travel = (Services["travel"].toLongOrNull() ?: 8)*1000
-    val offset = (Services["offset"].toLongOrNull() ?: 0)+track.offset
-    val alpha = (Services["alpha"].toIntOrNull() ?: 90)*255/100
+    if (raw.isEmpty()) return
+    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        isFakeBoldText = true
+        setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
+    } }
+    val travel = (style["travel"].toLongOrNull() ?: 8)*1000
+    val offset = (style["offset"].toLongOrNull() ?: 0)+track.offset
+    val alpha = (style["alpha"].toIntOrNull() ?: 90)*255/100
+    val densityMode = style["density"]
+    val blocked = style["block"]
+    val avoid = style["overlap"] != "关闭"
+    val lines by produceState(emptyList<Line>(), raw, lanes, travel, densityMode, blocked, avoid, font) {
+        value = withContext(Dispatchers.Default) {
+            arrange(raw,lanes,travel/1000,densityMode,blocked,avoid,font)
+        }
+    }
     val widths = remember(lines, font, androidx.compose.ui.platform.LocalDensity.current.density) {
         FloatArray(lines.size)
     }
     var time by remember { mutableLongStateOf(p.position) }
-    LaunchedEffect(p.playing,p.position,p.speed) {
-        val start = p.position
-        val base = android.os.SystemClock.elapsedRealtime()
-        time = start
-        while (p.playing) {
-            delay(32)
-            time = start + ((android.os.SystemClock.elapsedRealtime()-base)*p.speed).toLong()
+    LaunchedEffect(p.engine, p.playing, p.speed, if (p.playing) null else p.position) {
+        time = p.engine.currentPosition
+        if (!p.playing) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        var estimate = p.engine.currentPosition.toDouble()
+        var sampled = previous
+        while (isActive) {
+            val frame = withFrameNanos { it }
+            estimate += (frame - previous) / 1_000_000.0 * p.speed
+            previous = frame
+            if (frame - sampled >= 100_000_000L) {
+                val error = p.engine.currentPosition - estimate
+                estimate += if (kotlin.math.abs(error) > 200) error else error * 0.12
+                sampled = frame
+            }
+            time = estimate.toLong()
         }
     }
     Canvas(Modifier.fillMaxSize()) {
         val now = p.original(time)-offset
         paint.textSize = font*density
-        paint.setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
         paint.color = android.graphics.Color.WHITE
         paint.alpha = alpha
         val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340f else 115f)*density else 0f

@@ -24,8 +24,7 @@ private val sections = linkedMapOf(
     "豆瓣与图片" to listOf("dataRoute","douban","imageRoute","image"),
     "TMDB 与 Bangumi" to listOf("tmdb","key","bgm","bgmRoute","bgmImage"),
     "播放与跳过" to listOf("decoder","buffer","proxy","ads","intro","season"),
-    "弹幕服务" to listOf("mode","dan","token","offset"),
-    "弹幕样式" to listOf("area","density","overlap","size","alpha","travel","lanes","block"),
+    "弹幕服务" to listOf("dan","token"),
     "缓存与广告指纹" to emptyList()
 )
 private val labels = mapOf(
@@ -37,11 +36,7 @@ private val labels = mapOf(
     "buffer" to "点播预加载", "proxy" to "M3U8 代理 · 完整播放链接将发给此地址（支持 {url}）",
     "ads" to "直接移除已标记广告", "intro" to "在线片头片尾 · 需 TMDB 密钥，向 IntroDB 发送影片 ID",
     "season" to "未标明季数时使用第几季 · 1–99，默认 1",
-    "mode" to "弹幕模式","dan" to "弹幕服务地址 · 留空用本站", "token" to "danmu_api 路径令牌",
-    "offset" to "全局延迟 · 毫秒，支持负数", "area" to "显示区域", "density" to "密度",
-    "overlap" to "防重叠","size" to "字号 · 16–48，默认 26","alpha" to "不透明度 · 10–100，默认 90",
-    "travel" to "横穿屏幕秒数 · 4–20，默认 8","lanes" to "最大行数 · 1–10，默认 5",
-    "block" to "屏蔽词 · 以逗号分隔"
+    "dan" to "弹幕服务地址 · 留空用本站", "token" to "danmu_api 路径令牌",
 )
 private val choices = mapOf(
     "dataRoute" to listOf("本站或自定义","直连","Zwei","腾讯云","阿里云"),
@@ -49,29 +44,23 @@ private val choices = mapOf(
     "bgmRoute" to listOf("关闭","直连","本站代理","自定义反代","腾讯云","阿里云","Shinya"),
     "decoder" to listOf("系统","硬解","软解"), "buffer" to listOf("默认","智能","低内存"),
     "ads" to listOf("开启","关闭"), "intro" to listOf("关闭","开启"),
-    "mode" to listOf("关闭","自动","手动"),"area" to listOf("全屏","上三分之一","上半屏","上四分之三"),
-    "density" to listOf("标准","稀疏","密集"),"overlap" to listOf("开启","关闭")
 )
 private val defaults = mapOf(
-    "size" to "26", "alpha" to "90%", "travel" to "8 秒", "lanes" to "5", "offset" to "0 ms",
-    "block" to "未设置", "season" to "1", "key" to "未设置", "token" to "未设置", "proxy" to "关闭",
+    "season" to "1", "key" to "未设置", "token" to "未设置", "proxy" to "关闭",
     "dan" to "本站", "douban" to "本站", "tmdb" to "官方接口", "bgm" to "官方接口"
 )
-private val ranges = mapOf("season" to 1..99,"travel" to 4..20,"size" to 16..48,"alpha" to 10..100,
-    "lanes" to 1..10,"offset" to -86400000..86400000)
+private val ranges = mapOf("season" to 1..99)
 private val urls = setOf("douban","image","tmdb","bgm","bgmImage","proxy","dan")
 
 @Composable
 internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val ads = remember { context.getSharedPreferences("hls-ads",0) }
-    val comments = remember { context.getSharedPreferences("comments",0) }
     val fields = remember { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
     val options = remember {
         mutableStateMapOf<String,String>().apply {
             choices.forEach { (key,list) -> put(key,Services[key].takeIf { it in list } ?: list.first()) }
             put("ads",if (ads.getBoolean("enabled",true)) "开启" else "关闭")
-            put("mode",if (!comments.getBoolean("enabled",false)) "关闭" else if (Services["mode"]=="手动") "手动" else "自动")
         }
     }
     val scope = rememberCoroutineScope()
@@ -137,9 +126,13 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                 saving=true
                 scope.launch {
                     try {
-                        withContext(Dispatchers.IO) { Services.save(JSONObject(values)) }
+                        withContext(Dispatchers.IO) { Services.save(JSONObject(values).apply {
+                            // Preserve legacy style defaults until each value is edited in the player.
+                            for (key in listOf("size","alpha","travel","area","lanes","density","overlap","offset","mode","block")) {
+                                if (Services[key].isNotEmpty()) put(key, Services[key])
+                            }
+                        }) }
                         ads.edit().putBoolean("enabled",values["ads"]=="开启").apply()
-                        comments.edit().putBoolean("enabled",values["mode"]!="关闭").apply()
                         search.reset()
                         back()
                         if (!catalog.preview) account.retry()

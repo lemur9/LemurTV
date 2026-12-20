@@ -43,7 +43,6 @@ internal fun Action(
     val shape = RoundedCornerShape(13.dp)
     Box(
         modifier.onFocusChanged { focused = it.isFocused }
-            .border(3.dp, if (focused) Color(0xffd4fff8) else Color.Transparent, RoundedCornerShape(20.dp))
             .padding(7.dp).clip(shape)
             .background(when {
                 focused -> Mint

@@ -43,34 +43,39 @@ internal fun SettingRow(name: String, value: String = "", modifier: Modifier = M
 @Composable
 internal fun SettingInput(label: String, state: TextFieldState, secret: Boolean, fallback: String) {
     var editing by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
     val value = when {
         state.text.isEmpty() -> fallback
         secret -> "已设置"
         else -> state.text.toString()
     }
     SettingRow(label.substringBefore(" ·"), value) { editing = true }
-    if (editing) {
-        val draft = remember { TextFieldState(state.text.toString()) }
-        val first = remember { FocusRequester() }
-        Dialog({ editing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            CompositionLocalProvider(LocalDensity provides density) {
-                Column(Modifier.width(840.dp).background(Night, RoundedCornerShape(24.dp)).padding(48.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Label(label.substringBefore(" ·"), 32, bold = true)
-                    Label(label.substringAfter(" · ", "留空使用默认值"), 21, Muted)
-                    Field("留空使用默认值", draft, if (secret) KeyboardType.Password else KeyboardType.Text,
-                        Modifier.focusRequester(first))
-                    Row {
-                        Action("确定") {
-                            state.edit { replace(0, length, draft.text.toString()) }
-                            editing = false
-                        }
-                        Action("取消") { editing = false }
+    if (editing) SettingEditor(label,state.text.toString(),secret,{ editing = false }) { value ->
+        state.edit { replace(0,length,value) }
+    }
+}
+
+@Composable
+internal fun SettingEditor(label: String, initial: String, secret: Boolean, dismiss: () -> Unit, save: (String) -> Unit) {
+    val density = LocalDensity.current
+    val draft = remember { TextFieldState(initial) }
+    val first = remember { FocusRequester() }
+    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalDensity provides density) {
+            Column(Modifier.width(840.dp).background(Night, RoundedCornerShape(24.dp)).padding(48.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Label(label.substringBefore(" ·"), 32, bold = true)
+                Label(label.substringAfter(" · ", "留空使用默认值"), 21, Muted)
+                Field("留空使用默认值", draft, if (secret) KeyboardType.Password else KeyboardType.Text,
+                    Modifier.focusRequester(first))
+                Row {
+                    Action("确定") {
+                        save(draft.text.toString())
+                        dismiss()
                     }
+                    Action("取消") { dismiss() }
                 }
-                LaunchedEffect(Unit) { first.requestFocus() }
             }
+            LaunchedEffect(Unit) { first.requestFocus() }
         }
     }
 }

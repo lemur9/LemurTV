@@ -42,7 +42,7 @@ internal interface VideoEngine {
     }
 }
 
-internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
+internal class Media3Engine(context: Context, private val events: VideoEngine.Events, private val scans: AdPreparation) :
     VideoEngine, Player.Listener {
     private val hashes = SegmentHashes()
     private val edited = EditedPlaylist()
@@ -115,7 +115,6 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         player.clearMediaItems()
         edited.clear()
         timeline = AdIndex()
-        val cached = if (ads.reload) hashes.values.toMap() else emptyMap()
         ads.reset()
         player.setPlaybackSpeed(speed)
         player.playWhenReady = autoplay
@@ -123,9 +122,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         val patterns = ads.patterns()
         preparation = scope.launch {
             if (hls && patterns.isNotEmpty()) {
-                timeline = edited.prepare(verifier, target, patterns) { address ->
-                    cached[address] ?: ads.downloadHash(address)
-                }
+                timeline = scans.take(target, patterns, edited)
             }
             ensureActive()
             player.setMediaItem(item, timeline.display(start))

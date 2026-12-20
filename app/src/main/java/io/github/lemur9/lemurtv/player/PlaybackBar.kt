@@ -52,25 +52,25 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             commands.forEachIndexed { index, title ->
-                if (index == 2) Spacer(Modifier.weight(1f))
+                if (title == "选集") Spacer(Modifier.weight(1f))
                 val active = !seeking && p.selected == index
                 val ink = if (active) Night else Color.White
                 Row(Modifier.height(68.dp).background(if (active) Mint else Color.Transparent, CircleShape)
-                    .padding(horizontal = 26.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (index < 2) {
+                    .padding(horizontal = if (commands.size > 7) 16.dp else 26.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (index == 0 || title == "下一集") {
                         Canvas(Modifier.size(24.dp)) {
                             val u = size.width / 24
                             if (title == "暂停") {
                                 for (x in listOf(6f,18f)) drawLine(ink, Offset(x*u,2*u),Offset(x*u,22*u),6*u)
                             } else {
                                 drawPath(Path().apply { moveTo(3*u,u); lineTo(20*u,12*u); lineTo(3*u,23*u); close() },ink)
-                                if (index == 1) drawLine(ink,Offset(21*u,u),Offset(21*u,23*u),3*u)
+                                if (title == "下一集") drawLine(ink,Offset(21*u,u),Offset(21*u,23*u),3*u)
                             }
                         }
                         Spacer(Modifier.width(13.dp))
                     }
                     Label(title,25,ink,active)
-                    if (index == 5 && comments) {
+                    if (title == "弹幕" && comments) {
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.size(9.dp).background(if (active) Night else Mint,CircleShape))
                     }

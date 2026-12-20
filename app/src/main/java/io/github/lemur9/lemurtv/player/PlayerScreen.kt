@@ -29,12 +29,12 @@ private val speeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 @Composable
 internal fun PlayerScreen(
     initial: Source, episode: Int, start: Long, sources: List<Source>, timing: SourceTiming, sync: HistorySync, api: MoonApi?,
-    changed: (Source, Int) -> Unit, close: () -> Unit
+    scans: AdPreparation, changed: (Source, Int) -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val p = remember { Playback(context, initial, episode, start, sync, changed) }
+    val p = remember { Playback(context, initial, episode, start, sync, scans, changed) }
     val available = (listOf(p.source) + sources).distinctBy { it.key }
     LaunchedEffect(p.source.key, p.episode, p.engine, p.error, p.duration > 0) {
         if (p.engine is Media3Engine) {
@@ -54,6 +54,15 @@ internal fun PlayerScreen(
     val ads = (p.engine as? Media3Engine)?.ads
     val prefs = remember { context.getSharedPreferences("comments",0) }
     var show by remember { mutableStateOf(prefs.getBoolean("enabled",false)) }
+    val style = remember(prefs) { CommentStyle(prefs) }
+    var editingWords by remember { mutableStateOf(false) }
+    var exitStarted by remember(p.source.key,p.episode) { mutableLongStateOf(-1L) }
+    LaunchedEffect(exitStarted) {
+        if (exitStarted >= 0) {
+            delay(500)
+            exitStarted = -1L
+        }
+    }
     val ranges=rememberRanges(p,api?.server.orEmpty())
     val track=remember(api,p.source.key,p.episode) { api?.let { CommentTrack(it,p.source,p.episode,prefs) } }
     var picking by remember(track) { mutableStateOf(false) }
@@ -61,17 +70,18 @@ internal fun PlayerScreen(
         show=value
         prefs.edit().putBoolean("enabled",value).apply()
     }
+    val canMark = ads != null && !p.playing && !p.engine.playWhenReady && !p.loading && p.error.isEmpty() && p.duration > 0
     val commands = listOf(if (p.error.isNotEmpty()) "重试" else if (p.playing) "暂停" else "播放",
-        "下一集","选集","换源","${p.speed}×","弹幕","更多")
+        "下一集","选集","换源","${p.speed}×","弹幕","更多").toMutableList()
+    if (canMark) commands.add(1, ads.action)
     val items = when (p.panel) {
-        "更多" -> listOf("片头片尾","标记广告","播放信息",if (p.engine is Media3Engine) "切换到 MPV" else "切换到 ExoPlayer","退出播放")
+        "更多" -> listOf("片头片尾","广告管理","播放信息",if (p.engine is Media3Engine) "切换到 MPV" else "切换到 ExoPlayer")
         "片头片尾" -> ranges.menu(p)
         "弹幕" -> if (track==null) emptyList() else listOf(
-            "显示弹幕    "+if (show) "开" else "关","手动搜索与选集",
-            "本集延迟    ${track.offset} ms","清除本集手动匹配","重新加载",
-            track.label.ifEmpty { if (Services["mode"]=="手动") "等待手动选择" else "自动匹配" },
-            track.status.ifEmpty { "尚未加载" })
-        "标记广告" -> ads?.menu().orEmpty()
+            "显示弹幕    "+if (show) "开" else "关","弹幕设置",
+            "偏移    ${track.offsetLabel}","手动搜索与选集","清除本集手动匹配")
+        "弹幕设置" -> style.menu()
+        "广告管理" -> ads?.menu().orEmpty()
         "选集" -> p.source.episodes
         "换源" -> options.map {
             val badge = if (it.key == p.source.key) "当前" else if (p.engine is Media3Engine) timing.label(it,p.episode) else "${it.episodes.size} 集"
@@ -94,41 +104,50 @@ internal fun PlayerScreen(
             "更多" -> when (cursor) {
                 0 -> if (p.engine is Media3Engine) open("片头片尾") else p.notice="请切到 ExoPlayer"
                 1 -> if (ads == null) p.notice = "请切到 ExoPlayer 标记广告" else {
-                    p.engine.pause()
-                    ads.open(p.engine.currentPosition)
-                    open("标记广告")
+                    ads.dismissConfirmation()
+                    open("广告管理")
                 }
                 2 -> { p.panel=""; p.stats = !p.stats }
                 3 -> { p.panel=""; p.switchEngine() }
-                4 -> close()
             }
             "片头片尾" -> ranges.change(cursor,0,p)
             "弹幕" -> if (track!=null) when (cursor) {
                 0 -> enable(!show)
-                1 -> picking=true
+                1 -> open("弹幕设置")
                 2 -> track.adjust(0)
-                3 -> track.choose(0,"")
-                4 -> { enable(true); track.reload() }
+                3 -> picking=true
+                4 -> track.choose(0,"")
             }
-            "标记广告" -> {
+            "弹幕设置" -> when (style.key(cursor)) {
+                "block" -> editingWords = true
+                "offset" -> style.save("offset","0")
+                else -> { open("弹幕"); cursor = 1 }
+            }
+            "广告管理" -> {
                 ads?.select(cursor)
                 cursor = cursor.coerceAtMost((ads?.menu()?.lastIndex ?: 0).coerceAtLeast(0))
             }
             "选集" -> p.switchEpisode(cursor + 1)
-            "换源" -> options.getOrNull(cursor)?.let { p.load(it, p.episode, p.resumePoint(), p.engine.playWhenReady || p.error.isNotEmpty()) }
+            "换源" -> options.getOrNull(cursor)?.let(p::switchSource)
             "倍速" -> {
                 p.speed = speeds[cursor]
                 p.engine.setPlaybackSpeed(p.speed)
                 p.panel = ""
             }
-            else -> when (p.selected) {
-                0 -> p.retryCurrent(scope,api)
-                1 -> if (p.next) p.switchEpisode(p.episode + 1) else p.notice = "已经是最后一集"
-                2 -> open("选集")
-                3 -> open("换源")
-                4 -> open("倍速")
-                5 -> if (track!=null) open("弹幕")
-                6 -> open("更多")
+            else -> when (val command = commands.getOrNull(p.selected)) {
+                null -> p.selected = 0
+                "重试", "暂停", "播放" -> p.retryCurrent(scope,api)
+                "下一集" -> if (p.next) p.switchEpisode(p.episode + 1) else p.notice = "已经是最后一集"
+                "选集", "换源", "更多" -> open(command)
+                "弹幕" -> if (track != null) open("弹幕")
+                "${p.speed}×" -> open("倍速")
+                ads?.action -> {
+                    if (ads.mark(p.engine.currentPosition)) {
+                        p.selected = 0
+                        p.engine.play()
+                        p.visible = false
+                    }
+                }
             }
         }
     }
@@ -139,6 +158,7 @@ internal fun PlayerScreen(
                 K.KEYCODE_MEDIA_PLAY_PAUSE, K.KEYCODE_MEDIA_NEXT, K.KEYCODE_MEDIA_PREVIOUS,
                 K.KEYCODE_MEDIA_FAST_FORWARD, K.KEYCODE_MEDIA_REWIND, K.KEYCODE_MEDIA_PLAY, K.KEYCODE_MEDIA_PAUSE)) return false
         if (event.action != K.ACTION_DOWN) return true
+        exitStarted = -1L
         val visible = p.visible
         if (!visible) { seeking = false; p.selected = 0 }
         p.reveal()
@@ -146,15 +166,15 @@ internal fun PlayerScreen(
         when (key) {
             K.KEYCODE_DPAD_LEFT, K.KEYCODE_DPAD_RIGHT -> when {
                 p.panel == "片头片尾" -> ranges.change(cursor,direction,p)
-                p.panel == "弹幕" -> if (cursor==2 && track!=null) track.adjust(track.offset+direction*(if (event.repeatCount>4) 1000 else 100))
-                p.panel == "标记广告" -> ads?.adjust(cursor,direction)
+                p.panel == "弹幕" -> if (cursor==2 && track!=null) track.adjust(track.offset+direction*1000)
+                p.panel == "弹幕设置" -> style.adjust(cursor,direction)
+                p.panel == "广告管理" -> Unit
                 items.isNotEmpty() -> cursor = (cursor + direction * 8).coerceIn(items.indices)
                 !visible || seeking -> { seeking = true; p.seek(direction * 10000L) }
                 else -> p.selected = (p.selected + direction).coerceIn(commands.indices)
             }
             K.KEYCODE_DPAD_UP, K.KEYCODE_DPAD_DOWN -> when {
                 items.isNotEmpty() -> cursor = (cursor + direction).coerceIn(items.indices)
-                !visible && direction > 0 -> open("选集")
                 else -> { seeking = direction < 0; p.selected = 0 }
             }
             else -> if (event.repeatCount == 0) when (key) {
@@ -173,10 +193,17 @@ internal fun PlayerScreen(
     }
     BackHandler {
         when {
+            p.panel == "弹幕设置" -> { open("弹幕"); cursor = 1 }
             p.panel.isNotEmpty() -> { p.panel = ""; p.reveal() }
             p.stats -> p.stats = false
-            p.visible && p.playing -> p.visible = false
-            else -> close()
+            else -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (exitStarted >= 0 && now - exitStarted <= 500L) close()
+                else {
+                    exitStarted = now
+                    if (p.playing) p.visible = false
+                }
+            }
         }
     }
     DisposableEffect(p) {
@@ -198,10 +225,14 @@ internal fun PlayerScreen(
             delay(400)
         }
     }
-    LaunchedEffect(ads, ads?.reload) {
-        if (ads?.reload == true) {
-            p.load(p.source, p.episode, p.resumePoint(), p.engine.playWhenReady)
+    LaunchedEffect(ads, ads?.feedback) {
+        if (!ads?.feedback.isNullOrEmpty()) {
+            delay(3000)
+            ads.clearFeedback()
         }
+    }
+    LaunchedEffect(canMark) {
+        if (p.panel.isEmpty()) p.selected = 0
     }
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)
         .onPreviewKeyEvent { input(it.nativeKeyEvent) }.focusable()) {
@@ -213,18 +244,24 @@ internal fun PlayerScreen(
                 }
             }, modifier = Modifier.fillMaxSize())
         }
-        if (show && track != null && p.error.isEmpty() && p.duration > 0) Comments(p,track)
+        if (show && track != null && p.error.isEmpty() && p.duration > 0) Comments(p,track,style)
         if (picking && track!=null) CommentPicker(track,{ picking=false }) {
             picking=false
             enable(true)
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
+        if (editingWords) {
+            SettingEditor("屏蔽词 · 以逗号分隔",style["block"],false,{ editingWords = false }) {
+                style.save("block",it.trim())
+            }
+        }
         val message = p.error
+        val hint = ads?.feedback.orEmpty().ifEmpty { p.notice }
         if (p.loading && message.isEmpty() && p.panel.isEmpty() && !p.visible) {
             BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
         }
-        if (!p.loading && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
-            Label(p.notice, 21, modifier = Modifier.align(Alignment.BottomCenter)
+        if (!p.loading && message.isEmpty() && hint.isNotEmpty() && p.panel.isEmpty()) {
+            Label(hint, 21, modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (p.visible) 245.dp else 68.dp)
                 .background(Night.copy(.82f), RoundedCornerShape(24.dp)).padding(22.dp, 10.dp))
         }
@@ -237,7 +274,24 @@ internal fun PlayerScreen(
                 p.engine.diagnostics.forEach { Label(it, 23) }
             }
         }
-        if (items.isNotEmpty()) {
+        if (exitStarted >= 0) {
+            Label("再按一次返回退出播放", 21, modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = if (p.visible) 320.dp else 100.dp)
+                .background(Night.copy(.9f), RoundedCornerShape(20.dp)).padding(24.dp,12.dp))
+        }
+        if (p.panel == "弹幕设置" && cursor in items.indices) {
+            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp)
+                .background(Night.copy(.9f), RoundedCornerShape(20.dp)).padding(28.dp,14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Label("${cursor+1} / ${items.size}    ${items[cursor]}", 26, Mint, true)
+                val tip = when (style.key(cursor)) {
+                    "block" -> "确认编辑"
+                    "offset" -> "← → 调整 1 秒    确认归零"
+                    else -> "← → 调整"
+                }
+                Label("↑ ↓ 切换项目    $tip    返回保存" + if (show) "" else "    弹幕已关闭", 20)
+            }
+        } else if (items.isNotEmpty()) {
             val scroll = rememberLazyListState()
             LaunchedEffect(cursor) { scroll.scrollToItem((cursor - 3).coerceAtLeast(0)) }
             Column(Modifier.align(Alignment.CenterEnd).width(514.dp).fillMaxHeight().background(Night.copy(.96f)).padding(36.dp,52.dp)) {
@@ -252,9 +306,9 @@ internal fun PlayerScreen(
                 if (p.panel=="片头片尾") {
                     Label("确认标记当前时间   ← → 微调 1 秒",21,Mint)
                     Label("同线路各集共用，片尾按剩余时间计",20,Muted)
-                } else if (p.panel=="弹幕") Label("延迟：← → 调整 100 ms，确认归零",21,Mint)
+                } else if (p.panel=="弹幕") Label(if (cursor == 2) "← 提前 1 秒   → 延后 1 秒   确认归零" else track?.label?.ifBlank { track.status }?.ifBlank { "↑ ↓ 选择    确认进入" } ?: "",21,Mint)
                 else if (p.panel=="更多") Label(p.notice.ifBlank { "返回控制栏" },20,Muted)
-                else Label(if (p.panel == "标记广告") "↑ ↓ 选择   ← → 微调   确认执行" else p.notice.ifBlank { "↑ ↓ 选择     ← → 翻页     返回关闭" }, 21, Mint)
+                else Label(if (p.panel == "广告管理") "更改在下次加载时生效" else p.notice.ifBlank { "↑ ↓ 选择     ← → 翻页     返回关闭" }, 21, Mint)
             }
         }
     }
