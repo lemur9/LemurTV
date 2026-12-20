@@ -3,7 +3,7 @@
 - MainActivity 负责系统入口和 Compose 容器。
 - LemurApp 负责本地页面状态、返回键和焦点恢复。示例影片只用于用户选择的离线预览。
 - 后续功能按 feature 分包。数据访问、播放器引擎和界面状态分别管理，登录凭据不得进入媒体请求。
-- 第二阶段使用 INTERNET 权限，尚未引入播放器原生库。调试 APK 不区分 CPU 架构。
+- 使用 INTERNET 权限。调试 APK 同时包含 armeabi-v7a 和 arm64-v8a，libmpv 1.1.0 要求 API 26。
 
 ## 首页预览
 
@@ -29,5 +29,5 @@
 ## Media3 点播
 
 - VideoSearch 仅在内存中保留分集 URL。Detail 按历史集数计算续播点，距离结尾不超过五秒时重播。收到首帧后记住线路。
-- Playback 管理 ExoPlayer 生命周期、音频焦点、暂停保存、自动下一集及同一会话内的分集位置。PlayerScreen 负责遥控器和面板。媒体使用独立 OkHttp，仅支持 HTTPS，不自动降级，每跳剥离认证头和 Cookie。没有配置需登录的媒体代理。
+- Playback 持有单个 VideoEngine，切换时保存进度、释放旧内核，沿用来源、集数、播放状态和倍速。PlayerScreen 共用遥控器和面板。Media3Engine 使用独立 OkHttp，逐跳剥离认证头与 Cookie。MpvEngine 管理 Surface、音频焦点和原生事件，使用系统根证书验证 HTTPS，不传入站点会话。两者均不支持需登录的媒体代理。
 - HistorySync 以账号与站点隔离待同步记录，按来源和影片 ID 串行写入，保存时间以毫秒计，媒体时间以秒计。首帧后每 15 秒和暂停、切换、退出时保存。未获时长或尚不足一秒时不写入。失败后保留本地记录，刷新时按 save_time 比较后重试。浏览页前台每 30 秒刷新，首页按规范化片名与年份显示最新来源。

@@ -1,6 +1,6 @@
 # LemurTV
 
-面向遥控器操作的 Android TV 客户端。填写 MoonTVPlus 站点的 HTTPS 根地址，按遥控器确认键打开输入法。支持账号密码登录、扫码登录与离线预览。设置中可刷新首页或退出本机登录。可浏览片单、搜索影片、查看详情、选择来源和集数。支持 Media3 ExoPlayer 点播、换源、自动下一集和观看进度同步。
+面向遥控器操作的 Android TV 客户端。填写 MoonTVPlus 站点的 HTTPS 根地址，按遥控器确认键打开输入法。支持账号密码登录、扫码登录与离线预览。设置中可刷新首页或退出本机登录。可浏览片单、搜索影片、查看详情、选择来源和集数。支持 Media3 ExoPlayer 和 MPV 点播（控制栏可保留进度切换内核）、换源、自动下一集和观看进度同步。
 
 ## 构建
 
@@ -11,7 +11,7 @@
 ./gradlew :app:installDebug
 ```
 
-预览版包名为 io.github.lemur9.lemurtv.debug，最低 Android API 24。入口为电视桌面。首次构建需访问 Google Maven、Maven Central 和 Gradle 官方分发服务。
+预览版包名为 io.github.lemur9.lemurtv.debug，最低 Android API 26（Android 8.0），支持 armeabi-v7a 和 arm64-v8a。入口为电视桌面。首次构建需访问 Google Maven、Maven Central 和 Gradle 官方分发服务。
 
 依赖版本见 gradle/libs.versions.toml。发布签名、服务端凭据和构建产物不进入版本库。
 

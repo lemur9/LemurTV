@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.*
-import androidx.media3.ui.PlayerView
 import io.github.lemur9.lemurtv.*
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.delay
@@ -39,7 +38,7 @@ internal fun PlayerScreen(
     var cursor by remember { mutableIntStateOf(0) }
     var seeking by remember { mutableStateOf(false) }
     val commands = listOf(if (p.error.isNotEmpty()) "重试" else if (p.playing) "暂停" else "播放",
-        "下一集", "选集", "换源", "${p.speed}×", "播放信息", "退出")
+        "下一集", "选集", "换源", "${p.speed}×", if (p.engine is Media3Engine) "切到 MPV" else "切到 Exo", "播放信息", "退出")
     val items = when (p.panel) {
         "选集" -> p.source.episodes
         "换源" -> options.map { "${it.name}   ·   ${it.episodes.size} 集" }
@@ -70,8 +69,9 @@ internal fun PlayerScreen(
                 2 -> open("选集")
                 3 -> open("换源")
                 4 -> open("倍速")
-                5 -> p.stats = !p.stats
-                6 -> close()
+                5 -> p.switchEngine()
+                6 -> p.stats = !p.stats
+                7 -> close()
             }
         }
     }
@@ -139,15 +139,14 @@ internal fun PlayerScreen(
     }
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)
         .onPreviewKeyEvent { input(it.nativeKeyEvent) }.focusable()) {
-        AndroidView(factory = { ctx ->
-            PlayerView(ctx).apply {
-                useController = false
-                isFocusable = false
-                descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                keepScreenOn = true
-                player = p.engine
-            }
-        }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
+        key(p.engine) {
+            AndroidView(factory = { ctx ->
+                p.engine.view(ctx).apply {
+                    isFocusable = false
+                    keepScreenOn = true
+                }
+            }, modifier = Modifier.fillMaxSize())
+        }
         if (p.visible) {
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0f to Color.Black.copy(.9f), .32f to Color.Transparent, .52f to Color.Transparent, 1f to Color.Black
@@ -156,7 +155,7 @@ internal fun PlayerScreen(
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Label("${clock(p.position)}   /   ${clock(p.duration)}", 25, bold = true)
-                    Label("${p.source.name}   ·   ExoPlayer    ${p.syncStatus}", 23, Mint)
+                    Label("${p.source.name}   ·   ${p.engine.name}    ${p.syncStatus}", 23, Mint)
                 }
                 Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(if (seeking) 12.dp else 7.dp).background(Color.White.copy(.3f))) {
@@ -179,11 +178,9 @@ internal fun PlayerScreen(
         if (message.isNotEmpty()) Label(message, 28, modifier = Modifier.align(Alignment.Center)
             .background(Night.copy(.9f), RoundedCornerShape(12.dp)).padding(24.dp))
         if (p.stats) {
-            val format = p.engine.videoFormat
             Column(Modifier.padding(72.dp, 130.dp).background(Night.copy(.9f)).padding(24.dp)) {
-                Label("视频  ${format?.sampleMimeType ?: "—"}   ${format?.width ?: 0} × ${format?.height ?: 0}", 23)
-                Label("音频  ${p.engine.audioFormat?.sampleMimeType ?: "—"}    缓冲 ${(p.buffered-p.position).coerceAtLeast(0)/1000} 秒", 23)
-                Label("已渲染 ${p.engine.videoDecoderCounters?.renderedOutputBufferCount ?: 0} 帧    丢帧 ${p.engine.videoDecoderCounters?.droppedBufferCount ?: 0}", 23)
+                Label("${p.engine.name}   ·   缓冲 ${(p.buffered - p.position).coerceAtLeast(0) / 1000} 秒", 23)
+                p.engine.diagnostics.forEach { Label(it, 23) }
             }
         }
         if (items.isNotEmpty()) {
@@ -205,5 +202,5 @@ internal fun PlayerScreen(
 private fun Control(text: String, selected: Boolean) {
     Label(text, 24, if (selected) Night else Color.White, true,
         Modifier.background(if (selected) Mint else Color.White.copy(.13f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 28.dp, vertical = 16.dp))
+            .padding(horizontal = 21.dp, vertical = 16.dp))
 }

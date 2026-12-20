@@ -11,7 +11,8 @@ android {
     }
     defaultConfig {
         applicationId = "io.github.lemur9.lemurtv"
-        minSdk = 24
+        minSdk = 26
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0-dev"
@@ -35,6 +36,7 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.coil.network)
     implementation(libs.qr)
+    implementation(libs.mpv)
     implementation(libs.media3.engine)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)

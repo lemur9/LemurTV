@@ -9,3 +9,5 @@
 stills.png 是设计阶段生成的六幅示例剧照合集。docs/screenshots 收录 K990CN 设备实拍屏幕截图。
 第二阶段参考 MoonTVPlus 的公开接口和栏目参数。新增 OkHttp、Coil 与 ZXing，版本见 Gradle 目录。
 Media3 ExoPlayer、HLS、UI 和 OkHttp 数据源取自 Google Maven，版本统一在 Gradle 版本目录。
+
+- MPV 使用 Maven Central 的 dev.jdtech.mpv:libmpv:1.1.0（[上游](https://github.com/jarnedemeulemeester/libmpv-android)，GPL-3.0）。对外分发前需核对许可证、对应源码及原生依赖声明。
