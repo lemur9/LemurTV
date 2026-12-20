@@ -1,6 +1,13 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val signingFile = rootProject.file(providers.gradleProperty("releaseSigningFile").orElse("key.properties").get())
+val signingValues = Properties().apply {
+    if (signingFile.isFile) signingFile.inputStream().use { load(it) }
 }
 
 android {
@@ -15,9 +22,18 @@ android {
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0-dev"
+        versionName = "1.0.0"
+    }
+    signingConfigs {
+        if (signingFile.isFile) create("release") {
+            storeFile = signingFile.parentFile.resolve(signingValues.getProperty("storeFile"))
+            storePassword = signingValues.getProperty("storePassword")
+            keyAlias = signingValues.getProperty("keyAlias")
+            keyPassword = signingValues.getProperty("keyPassword")
+        }
     }
     buildTypes {
+        release { signingConfig = signingConfigs.findByName("release") }
         debug { applicationIdSuffix = ".debug" }
     }
     buildFeatures { compose = true }
