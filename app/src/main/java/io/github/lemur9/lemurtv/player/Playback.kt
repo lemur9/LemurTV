@@ -180,7 +180,7 @@ internal class Playback(
         error = "播放失败 · $message"
         Log.w("LemurPlayback", "engine=${engine.name} error=$message")
         reveal()
-        if (switching) selected = 5
+        if (switching) selected = 6
     }
 
     fun release() {

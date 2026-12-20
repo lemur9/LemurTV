@@ -193,7 +193,9 @@ internal fun Comments(p: Playback, track: CommentTrack) {
             val line = lines[i]
             if (line.ms > now) break
             val x = size.width - (size.width+paint.measureText(line.text))*((now-line.ms)/travel.toFloat())
-            val y = (line.lane+1)*paint.textSize*1.35f
+            val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340f else 115f)*density else 0f
+            val y = reserved + (line.lane+1)*paint.textSize*1.35f
+            if (reserved > 0f && y > size.height - 265f*density) continue
             paint.setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
             paint.color = android.graphics.Color.WHITE
             paint.alpha = alpha

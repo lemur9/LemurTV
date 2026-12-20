@@ -48,8 +48,9 @@ internal fun PlayerScreen(
         prefs.edit().putBoolean("enabled",value).apply()
     }
     val commands = listOf(if (p.error.isNotEmpty()) "重试" else if (p.playing) "暂停" else "播放",
-        "下一集", "选集", "换源", "${p.speed}×", if (p.engine is Media3Engine) "切到 MPV" else "切到 Exo", "信息", "标记广告", if (show) "弹幕开" else "弹幕关","片头片尾", "退出")
+        "下一集","选集","换源","${p.speed}×","弹幕","更多")
     val items = when (p.panel) {
+        "更多" -> listOf("片头片尾","标记广告","播放信息",if (p.engine is Media3Engine) "切换到 MPV" else "切换到 ExoPlayer","退出播放")
         "片头片尾" -> ranges.menu(p.duration)
         "弹幕" -> if (track==null) emptyList() else listOf(
             "显示弹幕    "+if (show) "开" else "关","手动搜索与选集",
@@ -73,6 +74,17 @@ internal fun PlayerScreen(
     }
     fun execute() {
         when (p.panel) {
+            "更多" -> when (cursor) {
+                0 -> if (p.engine is Media3Engine) open("片头片尾") else p.notice="请切到 ExoPlayer"
+                1 -> if (ads == null) p.notice = "请切到 ExoPlayer 标记广告" else {
+                    p.engine.pause()
+                    ads.open(p.engine.currentPosition)
+                    open("标记广告")
+                }
+                2 -> { p.panel=""; p.stats = !p.stats }
+                3 -> { p.panel=""; p.switchEngine() }
+                4 -> close()
+            }
             "片头片尾" -> ranges.change(cursor,0,p)
             "弹幕" -> if (track!=null) when (cursor) {
                 0 -> enable(!show)
@@ -98,16 +110,8 @@ internal fun PlayerScreen(
                 2 -> open("选集")
                 3 -> open("换源")
                 4 -> open("倍速")
-                5 -> p.switchEngine()
-                6 -> p.stats = !p.stats
-                7 -> if (ads == null) p.notice = "请切到 ExoPlayer 标记广告" else {
-                    p.engine.pause()
-                    ads.open(p.engine.currentPosition)
-                    open("标记广告")
-                }
-                8 -> if (track!=null) open("弹幕")
-                9 -> if (p.engine is Media3Engine) open("片头片尾") else p.notice="请切到 ExoPlayer"
-                10 -> close()
+                5 -> if (track!=null) open("弹幕")
+                6 -> open("更多")
             }
         }
     }
@@ -191,37 +195,16 @@ internal fun PlayerScreen(
             picking=false
             enable(true)
         }
-        if (p.visible) {
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                0f to Color.Black.copy(.9f), .32f to Color.Transparent, .52f to Color.Transparent, 1f to Color.Black
-            )).padding(72.dp, 48.dp)) {
-                Label("${p.source.film.name.withoutYear(p.source.film.year())}    ·    ${p.source.episodes[p.episode - 1]}", 36, bold = true)
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Label("${clock(p.position)}   /   ${clock(p.duration)}", 25, bold = true)
-                    Label("${p.source.name}   ·   ${p.engine.name}    ${p.syncStatus}", 23, Mint)
-                }
-                Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().height(if (seeking) 12.dp else 7.dp).background(Color.White.copy(.3f))) {
-                    if (p.duration > 0) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth((p.buffered.toFloat()/p.duration).coerceIn(0f,1f)).background(Color.Gray))
-                        Box(Modifier.fillMaxHeight().fillMaxWidth((p.position.toFloat()/p.duration).coerceIn(0f,1f)).background(Mint))
-                    }
-                }
-                Spacer(Modifier.height(28.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    commands.forEachIndexed { i, title ->
-                        Control(title, !seeking && p.selected == i && p.panel.isEmpty())
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                Label(if (seeking) "← / → 快退快进 10 秒     ↓ 控制栏" else "↑ 进度条     ← / → 选择     确认执行     菜单换源", 20, Muted)
-            }
+        if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
+        val message = p.error.ifEmpty { if (p.loading) "正在缓冲…" else "" }
+        if (message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
+            Label(p.notice, 21, modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = if (p.visible) 245.dp else 68.dp)
+                .background(Night.copy(.82f), RoundedCornerShape(24.dp)).padding(22.dp, 10.dp))
         }
-        val message = p.notice.ifEmpty { p.error }.ifEmpty { if (p.loading) "正在缓冲…" else "" }
-        if (message.isNotEmpty()) Label(message, 28, modifier = Modifier.align(Alignment.Center)
+        if (message.isNotEmpty() && p.panel.isEmpty()) Label(message, 28, modifier = Modifier.align(Alignment.Center)
             .background(Night.copy(.9f), RoundedCornerShape(12.dp)).padding(24.dp))
-        if (p.stats) {
+        if (p.stats && p.panel.isEmpty()) {
             Column(Modifier.padding(72.dp, 130.dp).background(Night.copy(.9f)).padding(24.dp)) {
                 Label("${p.engine.name}   ·   缓冲 ${(p.buffered - p.position).coerceAtLeast(0) / 1000} 秒", 23)
                 p.engine.diagnostics.forEach { Label(it, 23) }
@@ -230,16 +213,20 @@ internal fun PlayerScreen(
         if (items.isNotEmpty()) {
             val scroll = rememberLazyListState()
             LaunchedEffect(cursor) { scroll.scrollToItem((cursor - 3).coerceAtLeast(0)) }
-            Column(Modifier.align(Alignment.CenterEnd).width(590.dp).fillMaxHeight().background(Night.copy(.98f)).padding(46.dp)) {
-                Label("${p.panel}    ${cursor + 1} / ${items.size}", 32, bold = true)
+            Column(Modifier.align(Alignment.CenterEnd).width(514.dp).fillMaxHeight().background(Night.copy(.96f)).padding(36.dp,52.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Label(p.panel,32,bold=true,modifier=Modifier.weight(1f))
+                    Label("${cursor + 1} / ${items.size}",20,Muted)
+                }
                 Spacer(Modifier.height(24.dp))
-                LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(items) { i, item -> Control(item, i == cursor) }
                 }
                 if (p.panel=="片头片尾") {
                     Label("确认标记当前时间   ← → 微调 1 秒",21,Mint)
                     Label("同线路各集共用，片尾按剩余时间计",20,Muted)
                 } else if (p.panel=="弹幕") Label("延迟：← → 调整 100 ms，确认归零",21,Mint)
+                else if (p.panel=="更多") Label(p.notice.ifBlank { "返回控制栏" },20,Muted)
                 else Label(if (p.panel == "标记广告") "↑ ↓ 选择   ← → 微调   确认执行" else p.notice.ifBlank { "↑ ↓ 选择     ← → 翻页     返回关闭" }, 21, Mint)
             }
         }
@@ -249,6 +236,6 @@ internal fun PlayerScreen(
 @Composable
 private fun Control(text: String, selected: Boolean) {
     Label(text, 20, if (selected) Night else Color.White, true,
-        Modifier.background(if (selected) Mint else Color.White.copy(.13f), RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().background(if (selected) Mint else Color.Transparent, RoundedCornerShape(12.dp))
             .padding(horizontal = 13.dp, vertical = 16.dp))
 }

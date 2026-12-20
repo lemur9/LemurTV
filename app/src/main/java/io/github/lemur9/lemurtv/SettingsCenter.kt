@@ -52,6 +52,11 @@ private val choices = mapOf(
     "mode" to listOf("关闭","自动","手动"),"area" to listOf("全屏","上三分之一","上半屏","上四分之三"),
     "density" to listOf("标准","稀疏","密集"),"overlap" to listOf("开启","关闭")
 )
+private val defaults = mapOf(
+    "size" to "26", "alpha" to "90%", "travel" to "8 秒", "lanes" to "5", "offset" to "0 ms",
+    "block" to "未设置", "season" to "1", "key" to "未设置", "token" to "未设置", "proxy" to "关闭",
+    "dan" to "本站", "douban" to "本站", "tmdb" to "官方接口", "bgm" to "官方接口"
+)
 private val ranges = mapOf("season" to 1..99,"travel" to 4..20,"size" to 16..48,"alpha" to 10..100,
     "lanes" to 1..10,"offset" to -86400000..86400000)
 private val urls = setOf("douban","image","tmdb","bgm","bgmImage","proxy","dan")
@@ -77,32 +82,31 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
     var saving by remember { mutableStateOf(false) }
     BackHandler { if (!saving) back() }
     Column(Modifier.fillMaxSize().padding(76.dp,48.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
-        Label("设置中心",44,bold=true)
-        Label(message.ifEmpty { "确认切换选项或输入，保存后生效。仅使用可信 HTTPS 服务，密钥会发送至对应服务。" },23,Mint)
-        Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(50.dp)) {
-            Column(Modifier.width(400.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Label("设置",44,bold=true,modifier=Modifier.weight(1f))
+            Label("LemurTV",26,Mint,true)
+        }
+        Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(54.dp)) {
+            Column(Modifier.width(340.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 sections.keys.forEachIndexed { i,name ->
-                    Action(name,Modifier.fillMaxWidth().then(if (i==0) Modifier.focusRequester(first) else Modifier)
-                        .onFocusChanged { if (it.isFocused) page=name },compact=true,selected=page==name) { content.requestFocus() }
+                    SettingRow(name,modifier=Modifier.fillMaxWidth().then(if (i==0) Modifier.focusRequester(first) else Modifier)
+                        .onFocusChanged { if (it.isFocused) page=name },section=true,current=page==name) { content.requestFocus() }
                 }
             }
             key(page) {
-                Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff14222b),RoundedCornerShape(22.dp))
+                Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff111e25),RoundedCornerShape(22.dp))
                     .padding(32.dp).verticalScroll(rememberScrollState()).focusRequester(content),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Label(page,30,Mint,true)
+                    Label(page,29,bold=true,modifier=Modifier.padding(bottom=8.dp))
                     when (page) {
                         "账户与设备" -> DeviceSettings(account,catalog)
                         "缓存与广告指纹" -> CacheSettings(search,ads) { message=it }
                         else -> sections.getValue(page).forEach { k ->
                             val list = choices[k]
-                            if (list!=null) Action("${labels[k]}     ·     ${options[k]}",Modifier.fillMaxWidth()) {
+                            val name=labels.getValue(k)
+                            if (list!=null) SettingRow(name.substringBefore(" ·"),options.getValue(k)) {
                                 options[k] = list[(list.indexOf(options[k])+1)%list.size]
-                            } else {
-                                Label(labels.getValue(k),22,Muted)
-                                Field("留空使用默认值",fields.getValue(k),
-                                    if (k=="key" || k=="token" || k=="proxy") KeyboardType.Password else KeyboardType.Text)
-                            }
+                            } else SettingInput(name,fields.getValue(k),k in setOf("key","token","proxy"),defaults[k] ?: "默认")
                         }
                     }
                 }
@@ -144,7 +148,15 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                     finally { saving=false }
                 }
             }
-            Action("返回首页") { if (!saving) back() }
+            Action("取消") { if (!saving) back() }
+            Label(message.ifBlank {
+                when (page) {
+                    "播放与跳过" -> "在线跳过需 TMDB 密钥，会向 IntroDB 发送影片 ID"
+                    "TMDB 与 Bangumi","弹幕服务","豆瓣与图片" -> "仅填写可信 HTTPS 地址，密钥将发给对应服务"
+                    "缓存与广告指纹" -> "清理操作立即生效"
+                    else -> "确认键修改选项，保存后生效"
+                }
+            },20,if (message.isBlank()) Muted else Mint,modifier=Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
         }
     }
     LaunchedEffect(Unit) { first.requestFocus() }
@@ -157,11 +169,12 @@ private fun DeviceSettings(account: Account,catalog: Catalog) {
     val remote=(context as MainActivity).remote
     Row(horizontalArrangement=Arrangement.spacedBy(18.dp)) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Label("LemurTV   v$version     ·     ${android.os.Build.MODEL}",26,bold=true)
-            Label(if (catalog.preview) "离线预览" else "登录实例   ${account.address}    ·    ${account.scope.substringAfter('|')}",23)
+            Label(if (catalog.preview) "离线预览" else account.scope.substringAfter('|'),36,Mint,true)
+            Label("${android.os.Build.MODEL}     ·     LemurTV  v$version",21,Muted)
+            if (!catalog.preview) Label("登录实例    ${account.address}",22)
             val address=remember { lanAddress() }
             Label("局域网 IP    ${address ?: "未连接"}",23)
-            if (address!=null) Action(if (remote.link.isEmpty()) "开启 Web 遥控器 · 仅限可信局域网" else "关闭 Web 遥控器") {
+            if (address!=null) SettingRow("Web 遥控器",if (remote.link.isEmpty()) "仅限可信局域网" else "关闭") {
                 if (remote.link.isEmpty()) remote.start(address) else remote.stop()
             }
             if (remote.message.isNotEmpty()) Label(remote.message,20,Mint)
@@ -170,9 +183,9 @@ private fun DeviceSettings(account: Account,catalog: Catalog) {
     }
     if (catalog.missing.isNotEmpty()) Label("加载失败：${catalog.missing.joinToString()}",22)
     if (account.error.isNotEmpty()) Label(account.error,22)
-    if (!catalog.preview) Action("刷新首页") { account.retry() }
+    if (!catalog.preview) SettingRow("刷新首页") { account.retry() }
     var confirm by remember { mutableStateOf(false) }
-    Action(if (catalog.preview) "连接服务" else if (confirm) "再次确认退出登录" else "退出本机登录") {
+    SettingRow(if (catalog.preview) "连接服务" else if (confirm) "再次确认退出登录" else "退出本机登录") {
         if (catalog.preview || confirm) { remote.stop(); account.signOut() } else confirm=true
     }
 }
@@ -188,22 +201,22 @@ private fun CacheSettings(search: SearchState,ads: android.content.SharedPrefere
     val scope=rememberCoroutineScope()
     var marks by remember { mutableStateOf(ads.getStringSet("marks",null).orEmpty().sorted()) }
     var confirm by remember { mutableStateOf("") }
-    Action("清空图片缓存 · 豆瓣、TMDB 与 Bangumi") {
+    SettingRow("清空图片缓存 · 豆瓣、TMDB 与 Bangumi") {
         scope.launch {
             loader?.memoryCache?.clear()
             withContext(Dispatchers.IO) { loader?.diskCache?.clear() }
             report("图片缓存已清空")
         }
     }
-    Action("清空 TMDB 与 Bangumi 匹配缓存") { Services.artwork.evictAll(); report("匹配缓存已清空") }
-    Action("清空搜索结果 · 保留搜索历史") { search.reset(); report("搜索缓存已清空") }
-    Action("清空弹幕缓存 · 保留手动匹配与校准") {
+    SettingRow("清空 TMDB 与 Bangumi 匹配缓存") { Services.artwork.evictAll(); report("匹配缓存已清空") }
+    SettingRow("清空搜索结果 · 保留搜索历史") { search.reset(); report("搜索缓存已清空") }
+    SettingRow("清空弹幕缓存 · 保留手动匹配与校准") {
         io.github.lemur9.lemurtv.player.commentCache.evictAll()
         report("弹幕缓存已清空")
     }
     Label("本机广告指纹   ·   ${marks.size} 条",22,Mint)
     marks.forEachIndexed { i,mark ->
-        Action(if (confirm==mark) "确认删除这条指纹？" else "删除   #${i+1}    ${mark.take(16)}…") {
+        SettingRow(if (confirm==mark) "确认删除这条指纹？" else "删除   #${i+1}    ${mark.take(16)}…") {
             if (confirm==mark) {
                 marks=marks-mark
                 ads.edit().putStringSet("marks",marks.toSet()).apply()

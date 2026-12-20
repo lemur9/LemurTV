@@ -61,3 +61,9 @@ K990CN，真实站点。Gradle Wrapper 离线构建及 APK 验签通过。ADB �
 - 未验证私人密钥、第三方反代和所有 CDN、在线区间命中、局域网手机端、长时间预加载和其他解码器。MPV 暂缓。
 - 修订版再次构建并覆盖安装，设置中心显示版本、登录实例、当前 IP 和遥控器入口。首页续播至 05:00，ExoPlayer 报告 position=300000，自动匹配加载 2499 条弹幕。当前进程 AndroidRuntime 未见崩溃。05:00 仍能复现上述广告。
 - 投影仪截图见[弹幕样式](screenshots/settings-style.jpg)和[手动选集](screenshots/comment-picker.jpg)。
+
+## 2026-12-20 播放与设置布局
+
+- K990CN 实测《隐瞒之事》第 4 集，ExoPlayer 暂停在 06:07。方向键从播放移至更多，打开右侧菜单后底栏收起。返回首页后进入设置 → 弹幕样式 → 字号，确认输入框单独弹出。没有修改原设置。
+- [播放栏](screenshots/playback-bar.jpg)、[更多](screenshots/playback-more.jpg)、[字号编辑](screenshots/settings-editor.jpg)。截图后调整弹幕避让、状态提示及设置默认值显示。
+- 修订版覆盖安装后复查[弹幕样式](screenshots/settings-list.jpg)，字号、透明度与横穿时间均显示具体默认值。
