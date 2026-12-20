@@ -6,3 +6,4 @@
 - hero.png 来自本项目设计阶段生成的虚构剧集配图。示例剧情与元数据为虚构内容。
 - Gradle Wrapper 由 Gradle 生成，Android、Kotlin 和 AndroidX 组件通过官方仓库获取。
 - 发布前需审查最终依赖及素材许可。
+stills.png 是设计阶段生成的六幅示例剧照合集。docs/screenshots 收录 K990CN 设备实拍屏幕截图。
