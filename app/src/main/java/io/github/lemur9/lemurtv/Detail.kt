@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
-import io.github.lemur9.lemurtv.player.PlayerScreen
+import io.github.lemur9.lemurtv.player.*
 
 @Composable
 internal fun Detail(
@@ -64,7 +64,13 @@ internal fun Detail(
             .sortedWith(compareByDescending<Source> { it.key == original }
                 .thenByDescending { it.weight }.thenByDescending { it.episodes.size })
     }
-    val selected = choices.find { it.key == manual } ?: choices.firstOrNull()
+    val timing = remember { SourceTiming() }
+    if (active == null) ProbeSources(timing, choices, episode)
+    val ranked = choices.sortedBy { timing.score(it, episode) }
+    val selected = choices.find { it.key == manual } ?: choices.find { it.key == original }
+        ?: ranked.firstOrNull()
+    val order = remember(panel) { ranked.map { it.key } }
+    val displayed = choices.sortedBy { order.indexOf(it.key).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
     val entries = selected?.episodes.orEmpty()
     val count = entries.size
     val chosen = episode.coerceIn(1, count.coerceAtLeast(1))
@@ -87,7 +93,7 @@ internal fun Detail(
     }
     val playing = active
     if (playing != null && sync != null) {
-        PlayerScreen(playing, episode, start, choices, sync, service?.api, { source, number ->
+        PlayerScreen(playing, episode, start, choices, timing, sync, service?.api, { source, number ->
             manual = source.key
             direct = source
             episode = number
@@ -135,7 +141,7 @@ internal fun Detail(
                     count == 1 -> "▶  立即播放"
                     else -> "▶  播放第 $chosen 集"
                 }
-                Action(playLabel, Modifier.focusRequester(first)) {
+                Action(playLabel, Modifier.focusRequester(first).focusProperties { down = sourceButton }) {
                     if (count == 0) panel = "播放来源" else play(chosen)
                 }
                 Action(if (saved) "★  已收藏" else "☆  收藏", onClick = toggle)
@@ -145,10 +151,12 @@ internal fun Detail(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("播放来源", 29, bold = true)
                 Spacer(Modifier.width(20.dp))
-                Action(selected?.name?.take(22) ?: "全部来源", Modifier.focusRequester(sourceButton), true, true) {
+                Action(selected?.name?.take(22) ?: "全部来源", Modifier.focusRequester(sourceButton).focusProperties { up = first }, true, true) {
                     panel = "播放来源"
                 }
-                Label(sourceMessage, 21, Muted)
+                if (selected != null) Label(timing.label(selected,chosen), 20, Mint)
+                Spacer(Modifier.width(24.dp))
+                Label(sourceMessage, 20, Muted)
                 Spacer(Modifier.weight(1f))
             }
             if (count > 0) {
@@ -228,11 +236,11 @@ internal fun Detail(
                                 }
                             } else {
                                 Label(sourceMessage, 22, Muted, modifier = if (choices.isEmpty()) Modifier.focusable() else Modifier)
-                                choices.forEach { source ->
+                                displayed.forEach { source ->
                                     key(source.key) {
-                                        val mark = if (source.key == original) " · 上次观看" else ""
-                                        Action("${source.name}   ·   ${source.episodes.size} 集$mark",
-                                            Modifier.fillMaxWidth(), selected = source.key == selected?.key) {
+                                        val mark = if (source.key == selected?.key) "当前  " else ""
+                                        SettingRow("$mark${source.name}", "${source.episodes.size} 集    ${timing.label(source,episode)}",
+                                            current = source.key == selected?.key) {
                                             manual = source.key
                                             direct = source
                                             episode = chosen.coerceAtMost(source.episodes.size)

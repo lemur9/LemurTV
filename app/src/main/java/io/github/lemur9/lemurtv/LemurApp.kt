@@ -102,7 +102,7 @@ private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (
     val items = when (page) {
         "我的" -> library
         "全部记录" -> catalog.rows["继续观看"].orEmpty()
-        "电影" -> catalog.rows["热门电影"].orEmpty()
+        "纪录片" -> catalog.rows["纪录片"].orEmpty()
         else -> catalog.rows["热门$page"].orEmpty()
     }
     val first = remember { FocusRequester() }
@@ -110,7 +110,11 @@ private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (
     val selected = items.firstOrNull { it.id == last } ?: items.firstOrNull()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(80.dp),
         verticalArrangement = Arrangement.spacedBy(36.dp)) {
-        Label(if (page == "我的") "我的收藏" else page, 44, bold = true)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Label(if (page == "我的") "我的收藏" else page, 42, bold = true)
+            Spacer(Modifier.width(24.dp))
+            Label("共 ${items.size} 部", 22, Muted)
+        }
         if (items.isEmpty()) {
             EmptyState(if (page == "我的") "暂无收藏，可在首页或详情页按收藏添加" else "此栏目尚未接入内容")
         }

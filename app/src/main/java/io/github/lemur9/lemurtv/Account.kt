@@ -10,6 +10,7 @@ import java.io.IOException
 import javax.net.ssl.SSLException
 
 internal class Account(app: Application) : AndroidViewModel(app) {
+    private val cache = HomeCache(app)
     private val store = SessionStore(app)
     private var api: MoonApi? = null
     var sync: HistorySync? = null
@@ -39,9 +40,12 @@ internal class Account(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runTask(block: suspend () -> Unit) {
-        if (task?.isActive == true) return
+        if (task?.isActive == true) {
+            if (busy) return
+            task?.cancel()
+        }
         task = viewModelScope.launch {
-            busy = true
+            busy = catalog == null
             error = ""
             try {
                 block()
@@ -59,7 +63,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 error = "服务响应不兼容或设备无法保存会话"
             } finally {
-                busy = false
+                if (isActive) busy = false
                 qr = ""
             }
         }
@@ -76,26 +80,49 @@ internal class Account(app: Application) : AndroidViewModel(app) {
 
     private suspend fun load() {
         val client = api ?: return
-        val data = HomeRepository(client).load()
+        val started = android.os.SystemClock.elapsedRealtime()
         val session = withContext(Dispatchers.IO) { store.read() } ?: throw Expired()
         scope = "${client.server}|${session.account}"
-        if (data.all.isEmpty()) {
-            error = if (data.missing.isEmpty()) "站点暂无可用片单" else "片单加载失败，请检查站点数据源后重试"
-        } else {
-            catalog = data
-            if (sync == null) {
-                sync = HistorySync(getApplication(), scope, client, viewModelScope) { recent, full ->
-                    val current = catalog
-                    if (api === client && current != null) {
-                        val rows = current.rows.toMutableMap()
-                        rows["继续观看"] = if (full) recent else (recent + rows["继续观看"].orEmpty())
-                            .sortedByDescending { it.savedAt }
-                            .distinctBy { it.titleKey() to it.year() }.take(50)
-                        catalog = current.copy(rows = rows)
-                    }
+        val owner = scope
+        if (sync == null) {
+            sync = HistorySync(getApplication(), owner, client, viewModelScope) { recent, full ->
+                val current = catalog
+                if (api === client && current != null) {
+                    val rows = current.rows.toMutableMap()
+                    rows["继续观看"] = if (full) recent else (recent + rows["继续观看"].orEmpty())
+                        .sortedByDescending { it.savedAt }
+                        .distinctBy { it.titleKey() to it.year() }.take(50)
+                    catalog = current.copy(rows = rows)
                 }
             }
-            sync?.refresh()
+        }
+        val cached = withContext(Dispatchers.IO) { cache.read(owner) }
+        var first = true
+        val previous = catalog?.rows?.get("继续观看").orEmpty()
+        val fresh = HomeRepository(client).load(cached) update@{ rows, missing, historyArrived ->
+            if (api !== client) return@update
+            val existing = catalog?.rows?.get("继续观看").orEmpty()
+            val recent = when {
+                !historyArrived || "继续观看" in missing -> existing
+                existing == previous && sync?.hasPending() != true -> rows["继续观看"].orEmpty()
+                else -> (existing + rows["继续观看"].orEmpty()).sortedByDescending { it.savedAt }
+                    .distinctBy { it.titleKey() to it.year() }.take(50)
+            }
+            val updated = Catalog(rows + ("继续观看" to recent), missing)
+            if (updated.all.isNotEmpty()) {
+                catalog = updated
+                busy = false
+                if (first) {
+                    android.util.Log.i("LemurHome","first data=${android.os.SystemClock.elapsedRealtime()-started}ms cached=${cached.isNotEmpty()}")
+                    first = false
+                }
+            }
+        }
+        android.util.Log.i("LemurHome","finished=${android.os.SystemClock.elapsedRealtime()-started}ms rows=${fresh.size}")
+        if (first) error = "暂未加载到片单，请检查站点后重试"
+        if (sync?.hasPending() == true) sync?.refresh()
+        if (fresh.keys.any { it != "继续观看" }) withContext(Dispatchers.IO) {
+            runCatching { cache.save(owner, fresh) }
         }
     }
 
@@ -113,9 +140,12 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         catalog = samples
     }
 
-    fun cancelScan() { task?.cancel() }
+    fun cancelScan() { task?.cancel(); busy = false; qr = "" }
 
     fun signOut() {
+        task?.cancel()
+        busy = false
+        cache.clear()
         sync?.close()
         sync = null
         api = null

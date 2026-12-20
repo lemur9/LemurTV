@@ -12,6 +12,10 @@ internal class Playback(
 ) : VideoEngine.Events {
     var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this))
         private set
+    private val recovery = Failover()
+    var recovering by mutableStateOf(false)
+        private set
+    private var automaticLoad = false
     private var switching = false
     var source by mutableStateOf(initial)
         private set
@@ -48,8 +52,9 @@ internal class Playback(
         notice = ""
     }
 
-    fun tick() {
+    fun tick(options: List<Source>, timing: SourceTiming) {
         if (released) return
+        recovery.tick(this, options, timing)
         if (error.isEmpty()) engine.poll()
         if (rendered && panel.isEmpty() && error.isEmpty()) (engine as? Media3Engine)?.let { it.ads.check(it) }
         if (rendered && error.isEmpty()) {
@@ -75,7 +80,7 @@ internal class Playback(
         sync.save(source, episode, time, total)
     }
 
-    fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true) {
+    fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true, automatic: Boolean = false) {
         reveal()
         if (number !in 1..target.urls.size) {
             notice = "该来源没有第 $number 集"
@@ -85,6 +90,9 @@ internal class Playback(
         rendered = false
         engine.pause()
         playing = false
+        automaticLoad = automatic
+        recovering = false
+        recovery.start(target, number, automatic)
         source = target
         episode = number
         error = ""
@@ -98,11 +106,25 @@ internal class Playback(
         val url = target.urls[number - 1].toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
             error = "此线路没有可用的 HTTPS 地址，请换源"
+            if (engine is Media3Engine) {
+                recovery.failed(autoplay)
+                recovering = true
+            }
             loading = false
             return
         }
         loading = true
         engine.load(url, position, autoplay, speed)
+    }
+
+    fun pause() {
+        recovery.pause()
+        engine.pause()
+    }
+
+    fun exhausted() {
+        recovering = false
+        error = "暂无可用备用线路，请重试或手动换源"
     }
 
     fun switchEngine() {
@@ -142,6 +164,8 @@ internal class Playback(
         if (!rendered) {
             rendered = true
             switching = false
+            if (engine is Media3Engine) recovery.verified(source, episode)
+            if (automaticLoad) notice = "已切换至 ${source.name}"
             changed(source, episode)
             Log.i("LemurPlayback", "${engine.name} ready episode=$episode position=${engine.currentPosition} duration=${engine.duration}")
         }
@@ -174,6 +198,12 @@ internal class Playback(
     }
 
     override fun failed(message: String) {
+        if (released) return
+        if (rendered && engine.currentPosition > 0) position = engine.currentPosition
+        if (engine is Media3Engine) {
+            recovery.failed(engine.playWhenReady)
+            recovering = true
+        }
         save()
         playing = false
         loading = false

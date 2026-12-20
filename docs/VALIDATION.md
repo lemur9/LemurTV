@@ -73,3 +73,12 @@ K990CN，真实站点。Gradle Wrapper 离线构建及 APK 验签通过。ADB �
 - K990CN 覆盖安装，首次首页连接较慢且部分栏目失败。遥控器打开《隐瞒之事》，9 集中第 4 集高亮。《兰香如故》47 集，初始显示第 39 集所在范围，左键回到前一屏，再从第 23 集按两次右键到[第 25 集](screenshots/episodes.jpg)。从第 25 集向上回到第 13 集。确认后进入播放，返回后焦点仍在第 13 集。从该处向下两行、向右两格到第 39 集。
 - 测试误选第 13 集后已将第 39 集播放进度恢复至 07:06，页面显示已同步，原始记录只显示到分钟。搜索跨屏、空收藏和部分弹窗返回仍需逐项实测。
 - ./gradlew --offline -Pkotlin.compiler.execution.strategy=in-process assembleDebug 成功。新版覆盖安装后详情历史仍为第 39 集 7 分钟，续播暂停在 07:06。截图时首帧已就绪，未拍到缓冲圆环。
+
+## K990CN 首页分批加载、测速与 ExoPlayer 恢复
+
+- 使用 ./gradlew --offline -Pkotlin.compiler.execution.strategy=in-process assembleDebug，adb install -r 覆盖安装独立版。首次无缓存首批数据 3851 ms，首页帧回调约 5352 ms，全部六项 6422 ms。缓存命中一次数据 120 ms，帧回调约 2616 ms。延后屏外栏目后另一次数据 127 ms，帧回调约 1645 ms，全部请求 5591 ms。计时起点是 Account.load，排除系统启动和首个 Activity 初始化。网络和设备状态随轮次变化。
+- 《兰香如故》第 39 集，17 条来源，详情与播放器菜单可见样本延迟，面板打开后顺序保持。手动切换到量子资源后连续两次 IO_BAD_HTTP_STATUS，日志显示两次 fallback 均为 index=39 position=426000 autoplay=false。红牛资源在 426000 ms 收到首帧，恢复播放后暂停于 07:08，显示已同步。
+- 后续为上次成功线路增加优先级，将恢复中错误提示移至底部并区分测速失败与播放失败。实测部分线路首段探测未通过但实际可以播放。已修复来源按钮上移误落到收藏的问题，测试时添加的收藏已立即取消。测试的换源会按正常机制保存分线路观看记录。
+- 未模拟所有源同时失败、长时间卡顿、私有代理及跨账号切换。MPV 未变更。
+- 最终安装版进程 17780 命中缓存，首批数据 123 ms，首帧回调约 1688 ms，全部六项结束 13579 ms。已切回原爱奇艺线路第 39 集，首帧 position=428000，弹幕 3452 条，当前进程未见 AndroidRuntime 崩溃。两次 HTTP 故障连续换源在首轮构建中验证，修订后的优先回退策略未再次遇到同一故障。
+- [首页](screenshots/home-cached.jpg)、[详情来源](screenshots/source-timing.jpg)、[播放器换源](screenshots/player-sources.jpg)。

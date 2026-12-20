@@ -1,6 +1,5 @@
 package io.github.lemur9.lemurtv.data
 
-import io.github.lemur9.lemurtv.Catalog
 import io.github.lemur9.lemurtv.Film
 import io.github.lemur9.lemurtv.Services
 import io.github.lemur9.lemurtv.picture
@@ -86,7 +85,7 @@ internal class HomeRepository(private val api: MoonApi) {
             .distinctBy { it.titleKey() to it.year() }.take(50).toList()
     }
 
-    suspend fun load(): Catalog = coroutineScope {
+    suspend fun load(cached: Map<String,List<Film>>, publish: (Map<String,List<Film>>, List<String>, Boolean) -> Unit) = coroutineScope {
         val requests = linkedMapOf<String, suspend () -> List<Film>>(
             "继续观看" to { records() },
             "热门电影" to { category("movie", "热门", "全部", "电影") },
@@ -95,10 +94,13 @@ internal class HomeRepository(private val api: MoonApi) {
             "热门动漫" to { category("tv", "tv", "tv_animation", "动漫") },
             "纪录片" to { category("tv", "tv", "tv_documentary", "纪录片") }
         )
-        val pending = requests.map { (title, fetch) ->
-            async(Dispatchers.Default) {
-                val result = try {
-                    fetch()
+        val rows = requests.keys.associateWith { cached[it].orEmpty() }.toMutableMap()
+        val missing = mutableListOf<String>()
+        if (cached.isNotEmpty()) publish(rows.toMap(), emptyList(), false)
+        requests.map { (title, fetch) ->
+            launch {
+                suspend fun read(): List<Film>? = try {
+                    withContext(Dispatchers.Default) { fetch() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Expired) {
@@ -106,10 +108,15 @@ internal class HomeRepository(private val api: MoonApi) {
                 } catch (_: Exception) {
                     null
                 }
-                title to result
+                var result = read()
+                if (result == null && title != "继续观看") {
+                    delay(700)
+                    result = read()
+                }
+                if (result == null) missing.add(title) else rows[title] = result
+                publish(rows.toMap(), missing.toList(), title == "继续观看")
             }
-        }.awaitAll()
-        val rows = pending.associate { it.first to it.second.orEmpty() }
-        Catalog(rows, pending.filter { it.second == null }.map { it.first })
+        }.joinAll()
+        rows.filterKeys { it !in missing }
     }
 }

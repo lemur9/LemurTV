@@ -2,7 +2,6 @@ package io.github.lemur9.lemurtv.player
 
 import android.content.Context
 import io.github.lemur9.lemurtv.Services
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -14,9 +13,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 internal interface VideoEngine {
     val name: String
@@ -48,17 +44,7 @@ internal interface VideoEngine {
 internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
     VideoEngine, Player.Listener {
     private val hashes = SegmentHashes()
-    private val media = OkHttpClient.Builder()
-        .addInterceptor(hashes)
-        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(18, TimeUnit.SECONDS)
-        .followSslRedirects(false)
-        .addNetworkInterceptor { chain ->
-            val req = chain.request()
-            if (!req.url.isHttps || req.url.username.isNotEmpty() || req.url.password.isNotEmpty()) {
-                throw IOException("Only HTTPS media is supported")
-            }
-            chain.proceed(req.newBuilder().removeHeader("Cookie").removeHeader("Authorization").build())
-        }.build()
+    private val media = mediaClient().addInterceptor(hashes).build()
     private val decoder = Services["decoder"]
     private val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         .setMediaCodecSelector { mime, secure, tunnel ->
@@ -105,14 +91,8 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
 
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
-        val hls = url.encodedPath.contains(".m3u8",true) || url.encodedPath.contains("proxy-m3u8") ||
-            url.encodedPath.endsWith("/m3u8")
-        val proxy = Services["proxy"]
-        val target = when {
-            !hls || proxy.isBlank() -> url
-            "{url}" in proxy -> proxy.replace("{url}", android.net.Uri.encode(url.toString())).toHttpUrl()
-            else -> proxy.toHttpUrl().newBuilder().addQueryParameter("url",url.toString()).build()
-        }
+        val hls = isPlaylist(url)
+        val target = mediaTarget(url)
         val item = MediaItem.Builder().setUri(target.toString()).apply {
             if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()

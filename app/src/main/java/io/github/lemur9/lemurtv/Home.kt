@@ -66,7 +66,7 @@ internal fun HeroText(film: Film) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         if (film.rating.isNotBlank()) Label("★ ${film.rating}", 23, Mint)
         Label(film.info, 23)
-        if (film.poster == null) Label("4K", 20, Mint, modifier = Modifier.background(Color(0xff1d3436)).padding(8.dp))
+
     }
     Spacer(Modifier.height(19.dp))
     Label(film.intro, 23, Color(0xffc2ced6), modifier = Modifier.widthIn(max = 890.dp))
@@ -77,7 +77,15 @@ internal fun Home(
     catalog: Catalog, favorites: Set<String>, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
 ) {
     var feature by rememberSaveable { mutableIntStateOf(0) }
-    val film = catalog.featured[feature.coerceIn(catalog.featured.indices)]
+    val featured = catalog.featured.ifEmpty { catalog.all.take(4) }
+    if (featured.isEmpty()) {
+        Column(Modifier.padding(80.dp)) {
+            Label("暂无影片", 36, bold = true)
+            Action("设置") { navigate("设置") }
+        }
+        return
+    }
+    val film = featured[feature.coerceIn(featured.indices)]
     var last by rememberSaveable { mutableStateOf("resume") }
     val initial = remember { FocusRequester() }
     val banner = if (catalog.missing.isEmpty()) "" else "部分栏目加载失败 · 设置中重试"
@@ -88,9 +96,20 @@ internal fun Home(
         val requester = if (last == key) Modifier.focusRequester(initial) else Modifier
         return requester.onFocusChanged { if (it.isFocused) last = key }
     }
-    LaunchedEffect(Unit) { if (!initial.requestFocus()) resume.requestFocus() }
+    var expanded by remember { mutableStateOf(last.startsWith("row") || last == "records") }
+    val available = catalog.visible.entries.flatMap { (title, items) -> items.map { "row:$title:${it.id}" } + if (items.size >= 5) listOf("row:$title:more") else emptyList() }
+    LaunchedEffect(Unit) {
+        if ((last.startsWith("row:") && last !in available) ||
+            (last == "records" && "继续观看" !in catalog.visible) ||
+            (last.startsWith("feature:") && last.substringAfter(":").toInt() !in featured.indices)) {
+            resume.requestFocus()
+        } else if (!initial.requestFocus()) resume.requestFocus()
+        withFrameNanos { }
+        android.util.Log.i("LemurHome","home frame")
+        expanded = true
+    }
     LaunchedEffect(last) {
-        if (!last.startsWith("row") || last.startsWith("row:0:")) scroll.animateScrollTo(0)
+        if (!last.startsWith("row") || last.startsWith("row:${catalog.visible.keys.firstOrNull()}:")) scroll.animateScrollTo(0)
     }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 70.dp)) {
         Box(Modifier.fillMaxWidth().height(540.dp)) {
@@ -102,15 +121,14 @@ internal fun Home(
                 Header(::target) { if (it == "首页") resume.requestFocus() else navigate(it) }
                 Column(Modifier.padding(start = 80.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (banner.isNotEmpty()) Label("$banner   ", 19, Muted)
                         Label("今日精选    /", 23, Mint, true)
-                        repeat(catalog.featured.size) { index ->
+                        repeat(featured.size) { index ->
                             Action("0${index + 1}", target("feature:$index"), true, index == feature) {
                                 feature = index
                             }
                         }
                     }
-                    HeroText(film)
+                    HeroText(film.copy(intro = if (film.positionMs > 0) film.watched else film.intro))
                     Spacer(Modifier.height(34.dp))
                     Row(Modifier.offset(x = (-7).dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Action("▶  ${film.action}", target("resume").focusRequester(resume)) { open(film) }
@@ -119,23 +137,35 @@ internal fun Home(
                 }
             }
         }
-        catalog.visible.entries.forEachIndexed { row, (title, items) ->
-            Column(Modifier.padding(horizontal = 80.dp)) {
-                Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Label(title, 32, bold = true)
-                    if (title == "继续观看") {
-                        Spacer(Modifier.weight(1f))
-                        Action("全部记录   ›", target("records"), true) { navigate("全部记录") }
+        catalog.visible.entries.take(if (expanded) Int.MAX_VALUE else 1).forEach { (title, items) ->
+            key(title) {
+                Column(Modifier.padding(horizontal = 80.dp)) {
+                    Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label(title, 32, bold = true)
+                        val destination = when (title) {
+                            "继续观看" -> "全部记录"
+                            "热门电影", "热门剧集", "热门综艺", "热门动漫" -> title.removePrefix("热门")
+                            "纪录片" -> title
+                            else -> null
+                        }
+                        if (destination != null && (items.size >= 5 || title == "继续观看")) {
+                            Spacer(Modifier.weight(1f))
+                            val tag = if (title == "继续观看") "records" else "row:$title:more"
+                            Action(if (title == "继续观看") "全部记录   ›" else "查看全部   ›", target(tag), true) {
+                                navigate(destination)
+                            }
+                        }
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    items.forEach { item ->
-                        FilmCard(item, title == "继续观看", target("row:$row:${item.id}")) { open(item) }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        items.forEach { item ->
+                            FilmCard(item, title == "继续观看", target("row:$title:${item.id}")) { open(item) }
+                        }
                     }
+                    Spacer(Modifier.height(44.dp))
                 }
-                Spacer(Modifier.height(66.dp))
             }
         }
+        if (banner.isNotEmpty()) Label(banner, 19, Muted, modifier = Modifier.padding(horizontal = 80.dp))
     }
 }

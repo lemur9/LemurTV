@@ -28,13 +28,27 @@ private val speeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 @Composable
 internal fun PlayerScreen(
-    initial: Source, episode: Int, start: Long, sources: List<Source>, sync: HistorySync, api: MoonApi?,
+    initial: Source, episode: Int, start: Long, sources: List<Source>, timing: SourceTiming, sync: HistorySync, api: MoonApi?,
     changed: (Source, Int) -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
     val p = remember { Playback(context, initial, episode, start, sync, changed) }
-    val options = (listOf(p.source) + sources).distinctBy { it.key }
+    val available = (listOf(p.source) + sources).distinctBy { it.key }
+    val latest by rememberUpdatedState(available)
+    LaunchedEffect(p.source.key, p.episode, p.engine, p.error, p.duration > 0) {
+        if (p.engine is Media3Engine) {
+            if (p.error.isNotBlank()) timing.report(p.source, p.episode, false)
+            else if (p.duration > 0) timing.report(p.source, p.episode, true)
+        }
+    }
+    if (p.engine is Media3Engine && (p.panel == "换源" || p.error.isNotEmpty())) {
+        ProbeSources(timing, available, p.episode)
+    }
+    val order = remember(p.panel, p.episode, p.source.key) {
+        available.sortedBy { if (it.key == p.source.key) -2L else timing.score(it,p.episode) }.map { it.key }
+    }
+    val options = available.sortedBy { order.indexOf(it.key).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
     var cursor by remember { mutableIntStateOf(0) }
     var seeking by remember { mutableStateOf(false) }
     val ads = (p.engine as? Media3Engine)?.ads
@@ -59,7 +73,10 @@ internal fun PlayerScreen(
             track.status.ifEmpty { "尚未加载" })
         "标记广告" -> ads?.menu().orEmpty()
         "选集" -> p.source.episodes
-        "换源" -> options.map { "${it.name}   ·   ${it.episodes.size} 集" }
+        "换源" -> options.map {
+            val badge = if (it.key == p.source.key) "当前" else if (p.engine is Media3Engine) timing.label(it,p.episode) else "${it.episodes.size} 集"
+            "${it.name.take(13)}    ·    $badge"
+        }
         "倍速" -> speeds.map { "$it ×" }
         else -> emptyList()
     }
@@ -98,7 +115,7 @@ internal fun PlayerScreen(
                 cursor = cursor.coerceAtMost((ads?.menu()?.lastIndex ?: 0).coerceAtLeast(0))
             }
             "选集" -> p.switchEpisode(cursor + 1)
-            "换源" -> options.getOrNull(cursor)?.let { p.load(it, p.episode, if (p.duration > 0) p.engine.currentPosition else p.position) }
+            "换源" -> options.getOrNull(cursor)?.let { p.load(it, p.episode, if (p.duration > 0) p.engine.currentPosition else p.position, p.engine.playWhenReady || p.error.isNotEmpty()) }
             "倍速" -> {
                 p.speed = speeds[cursor]
                 p.engine.setPlaybackSpeed(p.speed)
@@ -144,7 +161,7 @@ internal fun PlayerScreen(
                 K.KEYCODE_MENU -> open("换源")
                 K.KEYCODE_MEDIA_PLAY_PAUSE -> p.toggle()
                 K.KEYCODE_MEDIA_PLAY -> p.engine.play()
-                K.KEYCODE_MEDIA_PAUSE -> p.engine.pause()
+                K.KEYCODE_MEDIA_PAUSE -> p.pause()
                 K.KEYCODE_MEDIA_NEXT -> if (p.next) p.switchEpisode(p.episode + 1)
                 K.KEYCODE_MEDIA_PREVIOUS -> if (p.episode > 1) p.switchEpisode(p.episode - 1)
                 K.KEYCODE_MEDIA_FAST_FORWARD -> p.seek(10000)
@@ -162,10 +179,16 @@ internal fun PlayerScreen(
             else -> close()
         }
     }
+    LaunchedEffect(p.notice) {
+        if (p.notice.startsWith("已切换至")) {
+            delay(2400)
+            p.notice = ""
+        }
+    }
     DisposableEffect(p) {
         val owner = context as LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) { p.engine.pause(); p.save() }
+            if (event == Lifecycle.Event.ON_PAUSE) { p.pause(); p.save() }
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
@@ -176,7 +199,7 @@ internal fun PlayerScreen(
     LaunchedEffect(p) {
         focus.requestFocus()
         while (true) {
-            p.tick()
+            if ((context as LifecycleOwner).lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) p.tick(latest, timing)
             delay(400)
         }
     }
@@ -190,22 +213,27 @@ internal fun PlayerScreen(
                 }
             }, modifier = Modifier.fillMaxSize())
         }
-        if (show && track != null) Comments(p,track)
+        if (show && track != null && p.error.isEmpty() && p.duration > 0) Comments(p,track)
         if (picking && track!=null) CommentPicker(track,{ picking=false }) {
             picking=false
             enable(true)
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
-        val message = p.error
+        val message = if (p.recovering) "" else p.error
+        if (p.recovering && p.panel.isEmpty()) {
+            Label("正在切换线路", 21, Mint, modifier = Modifier.align(Alignment.BottomEnd)
+                .padding(end = 74.dp, bottom = 244.dp))
+        }
         if (p.loading && message.isEmpty() && p.panel.isEmpty() && !p.visible) {
             BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
         }
-        if (!p.loading && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
+        if (!p.loading && !p.recovering && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
             Label(p.notice, 21, modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (p.visible) 245.dp else 68.dp)
                 .background(Night.copy(.82f), RoundedCornerShape(24.dp)).padding(22.dp, 10.dp))
         }
-        if (message.isNotEmpty() && p.panel.isEmpty()) Label(message, 28, modifier = Modifier.align(Alignment.Center)
+        if (message.isNotEmpty() && p.panel.isEmpty()) Label(message, 22, modifier = Modifier.align(Alignment.BottomCenter)
+            .padding(bottom = 245.dp)
             .background(Night.copy(.9f), RoundedCornerShape(12.dp)).padding(24.dp))
         if (p.stats && p.panel.isEmpty()) {
             Column(Modifier.padding(72.dp, 130.dp).background(Night.copy(.9f)).padding(24.dp)) {

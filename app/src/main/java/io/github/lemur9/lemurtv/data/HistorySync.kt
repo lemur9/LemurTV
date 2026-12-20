@@ -59,6 +59,8 @@ internal class HistorySync(
         }
     }
 
+    fun hasPending() = pending.all.isNotEmpty()
+
     fun refresh() {
         if (closed || lock.isLocked) return
         scope.launch {
