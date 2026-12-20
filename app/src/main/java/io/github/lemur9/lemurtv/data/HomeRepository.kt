@@ -3,6 +3,7 @@ package io.github.lemur9.lemurtv.data
 import io.github.lemur9.lemurtv.Catalog
 import io.github.lemur9.lemurtv.Film
 import io.github.lemur9.lemurtv.Services
+import io.github.lemur9.lemurtv.picture
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -19,12 +20,7 @@ internal class HomeRepository(private val api: MoonApi) {
         val url = address.toHttpUrlOrNull()?.takeIf {
             it.isHttps && it.username.isEmpty() && it.password.isEmpty()
         } ?: return ""
-        if (url.host.endsWith(".doubanio.com") && Services["image"].isNotEmpty())
-            return Services["image"] + url.encodedPath
-        if (url.host == "img3.doubanio.com" && url.encodedPath.startsWith("/view/photo/")) {
-            return url.newBuilder().host("img9.doubanio.com").build().toString()
-        }
-        return url.toString()
+        return Services.picture(url.toString(), api.server, false)
     }
 
     private suspend fun category(kind: String, group: String, type: String, label: String): List<Film> {
@@ -32,6 +28,28 @@ internal class HomeRepository(private val api: MoonApi) {
             "kind" to kind, "category" to group, "type" to type, "limit" to "15", "start" to "0"
         )
         val root = Services["douban"]
+        val direct = when (Services["dataRoute"]) {
+            "直连" -> "https://m.douban.com"
+            "Zwei" -> "https://ciao-cors.is-an.org/https://m.douban.com"
+            "腾讯云" -> "https://m.douban.cmliussss.net"
+            "阿里云" -> "https://m.douban.cmliussss.com"
+            else -> ""
+        }
+        if (direct.isNotEmpty()) {
+            val route = if (kind=="movie") "movie" else "tv"
+            val result=Services.fetch(direct,"rexxar/api/v2/subject/recent_hot/$route",args-"kind")
+            return (result.optJSONArray("items") ?: result.getJSONArray("subject_collection_items")).let { items ->
+                (0 until items.length()).mapNotNull { index ->
+                    val item=items.optJSONObject(index) ?: return@mapNotNull null
+                    val id=item.text("id")
+                    val title=item.text("title")
+                    if (id.isBlank() || title.isBlank()) return@mapNotNull null
+                    Film(0,title,item.optJSONObject("rating")?.text("value").orEmpty(),
+                        item.text("year")+"    "+label,item.text("card_subtitle"),id="douban:$id",
+                        poster=cover(item.optJSONObject("pic")?.text("normal").orEmpty()))
+                }.distinctBy { it.id }
+            }
+        }
         val result = if (root.isEmpty()) api.get("douban/categories",args)
             else Services.fetch(root,"api/douban/categories",args)
         if (result.optInt("code", 200) != 200) throw ApiFailure("片单暂不可用")

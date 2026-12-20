@@ -91,28 +91,10 @@ private fun Browse(account: Account, catalog: Catalog) {
         when (page) {
             "首页" -> Home(catalog, favorites, ::toggle, { page = it }, { film = it })
             "搜索" -> SearchPage(search, catalog, { film = it }, ::back)
-            "设置" -> ConnectionSettings(account, catalog, ::back)
+            "设置" -> SettingsCenter(account, catalog, search, ::back)
             else -> Library(catalog, page, library, { film = it }, ::back)
         }
     }
-}
-
-@Composable
-private fun ConnectionSettings(account: Account, catalog: Catalog, back: () -> Unit) {
-    var editing by remember { mutableStateOf(false) }
-    if (editing) { ServiceSettings { editing = false }; return }
-    val first = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().padding(90.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
-        Label("设置", 50, bold = true)
-        Label(if (catalog.preview) "离线预览" else account.address, 28, Mint)
-        if (catalog.missing.isNotEmpty()) Label("加载失败：${catalog.missing.joinToString()}", 24)
-        if (account.error.isNotEmpty()) Label(account.error, 24)
-        Action("数据源与弹幕设置") { editing = true }
-        if (!catalog.preview) Action("刷新首页") { account.retry() }
-        Action(if (catalog.preview) "连接服务" else "退出本机登录") { account.signOut() }
-        Action("返回首页", Modifier.focusRequester(first), onClick = back)
-    }
-    LaunchedEffect(Unit) { first.requestFocus() }
 }
 
 @Composable

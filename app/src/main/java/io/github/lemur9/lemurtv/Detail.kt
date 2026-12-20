@@ -115,7 +115,7 @@ internal fun Detail(
     LaunchedEffect(Unit) { first.requestFocus() }
     Box(Modifier.fillMaxSize()) {
         val backdrop by produceState<String?>(null, film) {
-            value = try { Services.backdrop(film) }
+            value = try { Services.backdrop(film, search.service?.api?.server.orEmpty()) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
         }

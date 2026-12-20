@@ -7,6 +7,13 @@ import androidx.activity.viewModels
 import androidx.tv.material3.MaterialTheme
 
 class MainActivity : ComponentActivity() {
+    internal val remote by lazy { WebRemote(this) }
+
+    override fun onStop() {
+        remote.stop()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Services.init(applicationContext)

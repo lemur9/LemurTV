@@ -1,6 +1,11 @@
 package io.github.lemur9.lemurtv.player
 
 import android.content.Context
+import io.github.lemur9.lemurtv.Services
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import android.view.View
 import android.view.ViewGroup
 import androidx.media3.common.*
@@ -54,7 +59,26 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
             }
             chain.proceed(req.newBuilder().removeHeader("Cookie").removeHeader("Authorization").build())
         }.build()
-    private val player = ExoPlayer.Builder(context)
+    private val decoder = Services["decoder"]
+    private val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        .setMediaCodecSelector { mime, secure, tunnel ->
+            val available = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
+            when (decoder) {
+                "硬解" -> available.sortedByDescending { it.hardwareAccelerated }
+                "软解" -> available.sortedByDescending { it.softwareOnly }
+                else -> available
+            }
+        }
+    private val player = ExoPlayer.Builder(context,renderers)
+        .apply {
+            val low = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
+            when (Services["buffer"]) {
+                "智能" -> setLoadControl(DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15000,if (low) 30000 else 90000,1500,3500).build())
+                "低内存" -> setLoadControl(DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(5000,15000,1200,2500).build())
+            }
+        }
         .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(media)
             .setUserAgent("LemurTV/0.1 Media3")))
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -81,9 +105,16 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
 
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
-        val item = MediaItem.Builder().setUri(url.toString()).apply {
-            if (url.encodedPath.contains(".m3u8", true) || url.encodedPath.contains("proxy-m3u8") ||
-                url.encodedPath.endsWith("/m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        val hls = url.encodedPath.contains(".m3u8",true) || url.encodedPath.contains("proxy-m3u8") ||
+            url.encodedPath.endsWith("/m3u8")
+        val proxy = Services["proxy"]
+        val target = when {
+            !hls || proxy.isBlank() -> url
+            "{url}" in proxy -> proxy.replace("{url}", android.net.Uri.encode(url.toString())).toHttpUrl()
+            else -> proxy.toHttpUrl().newBuilder().addQueryParameter("url",url.toString()).build()
+        }
+        val item = MediaItem.Builder().setUri(target.toString()).apply {
+            if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         ads.reset()
         player.setMediaItem(item, start)

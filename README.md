@@ -2,6 +2,8 @@
 
 面向遥控器操作的 Android TV 客户端。填写 MoonTVPlus 站点的 HTTPS 根地址，按遥控器确认键打开输入法。支持账号密码登录、扫码登录与离线预览。设置中可刷新首页或退出本机登录。可浏览片单、搜索影片、查看详情、选择来源和集数。支持 Media3 ExoPlayer 和 MPV 点播（控制栏可保留进度切换内核）、换源、自动下一集和观看进度同步。
 
+设置中心可配置豆瓣、TMDB、Bangumi、M3U8 代理、解码偏好和弹幕。ExoPlayer 控制栏可标记广告、匹配与校准分集弹幕，或设置按线路共享的片头片尾。详见[使用说明和功能对照](docs/FEATURE_GAPS.md)及[投影仪验证记录](docs/VALIDATION.md)。
+
 ## 构建
 
 使用 JDK 21 运行 Gradle，Java 和 Kotlin 编译目标为 17。安装 Android SDK Platform 37.2 和 Build Tools 37.0.0，设置 ANDROID_HOME 或在本机 local.properties 配置 sdk.dir。

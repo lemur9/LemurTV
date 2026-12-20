@@ -18,7 +18,7 @@ import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.OkHttpClient
 
-private val loaderKey = staticCompositionLocalOf<ImageLoader?> { null }
+internal val loaderKey = staticCompositionLocalOf<ImageLoader?> { null }
 
 @Composable
 internal fun PosterProvider(content: @Composable () -> Unit) {

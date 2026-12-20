@@ -11,15 +11,45 @@ import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private data class Line(val ms: Long, val text: String, val lane: Int)
+internal data class Line(val ms: Long, val text: String, val lane: Int)
 private fun JSONObject.entries(key: String): List<JSONObject> {
     val a = optJSONArray(key) ?: return emptyList()
     return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
 }
 
-private suspend fun comments(api: MoonApi, source: Source, number: Int, lanes: Int): List<Line> {
-    val root = Services["dan"]
-    suspend fun query(name: String, key: String, value: String, path: String): JSONObject {
+internal data class LineKey(val api:MoonApi,val group:String,val episode:Int,val id:Long)
+internal val commentCache = android.util.LruCache<LineKey,List<Line>>(4)
+
+internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
+    private val prefs:android.content.SharedPreferences) {
+    private val root = Services["dan"]
+    private val identity=listOf(api.server,root,Services["token"],source.group,source.key,number).joinToString("|")
+    private val key=android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+        .digest(identity.toByteArray()),android.util.Base64.NO_WRAP)
+    var selected by mutableLongStateOf(prefs.getLong(key,0))
+    var label by mutableStateOf(prefs.getString("title$key","").orEmpty())
+    var offset by mutableIntStateOf(prefs.getInt("delay$key",0))
+    var revision by mutableIntStateOf(0)
+    var status by mutableStateOf("")
+    fun adjust(ms:Int) {
+        offset=ms.coerceIn(-86400000,86400000)
+        prefs.edit().putInt("delay$key",offset).apply()
+    }
+    fun choose(id:Long,title:String) {
+        selected=id
+        label=title
+        prefs.edit().putLong(key,id).putString("title$key",title).apply()
+        revision++
+    }
+    fun reload() {
+        commentCache.evictAll()
+        revision++
+    }
+    suspend fun search(word:String)=query("search","keyword",word,"search/anime").entries("animes")
+        .filter { it.optLong("animeId")>0 }
+    suspend fun episodes(id:Long)=query("episodes","animeId","$id","bangumi/$id")
+        .optJSONObject("bangumi")?.entries("episodes").orEmpty().filter { it.optLong("episodeId")>0 }
+    private suspend fun query(name: String, key: String, value: String, path: String): JSONObject {
         val args = mapOf(key to value)
         android.util.Log.i("LemurPlayback","comments request $name direct=${root.isNotBlank()}")
         return if (root.isEmpty()) api.get("danmaku/$name",args)
@@ -31,66 +61,111 @@ private suspend fun comments(api: MoonApi, source: Source, number: Int, lanes: I
                 "comment" -> mapOf("format" to "json")
                 else -> emptyMap()
             }
-            Services.fetch(root,"${prefix}api/v2/$path",params)
-        }
-    }
-    val title = source.film.name.withoutYear(source.film.year())
-    val year = source.film.year()
-    val candidates = query("search","keyword",title,"search/anime").entries("animes")
-        .filter {
-            val date = it.optString("startDate").take(4)
-            val name = it.optString("animeTitle").substringBefore("【").substringBefore("〖")
-            name.normalTitle().removeSuffix(year) == title.normalTitle() &&
-                (year.isEmpty() || date.toIntOrNull()==null || date==year)
-        }.sortedByDescending { it.optString("startDate").startsWith(year) }
-    val episodeNumber = Regex("""(?:第\s*|^|EP)(\d+)(?:\D|$)""", RegexOption.IGNORE_CASE)
-    for (show in candidates.take(4)) {
-        val id = show.optLong("animeId")
-        if (id <= 0) continue
-        val episodes = query("episodes","animeId","$id","bangumi/$id")
-            .optJSONObject("bangumi")?.entries("episodes").orEmpty()
-        val entry = episodes.firstOrNull {
-            episodeNumber.find(it.optString("episodeTitle"))?.groupValues?.get(1)?.toIntOrNull()==number
-        } ?: episodes.singleOrNull()?.takeIf { number==1 && source.episodes.size==1 } ?: continue
-        val eid = entry.optLong("episodeId")
-        if (eid<=0) continue
-        val raw = query("comment","episodeId","$eid","comment/$eid").entries("comments")
-        if (raw.isEmpty()) continue
-        val free = LongArray(lanes)
-        val interval = (Services["travel"].toLongOrNull() ?: 8)*550
-        return raw.mapNotNull {
-            val time = it.optString("p").substringBefore(',').toDoubleOrNull() ?: return@mapNotNull null
-            val text = it.optString("m").trim().replace('\n',' ').take(32)
-            if (text.isBlank() || !time.isFinite() || time < 0) null else (time*1000).toLong() to text
-        }.sortedBy { it.first }.mapNotNull { (t,s) ->
-            val lane = free.indexOfFirst { it <= t }
-            if (lane < 0) null else {
-                free[lane] = t+interval
-                Line(t,s,lane)
+            val endpoint = "${prefix}api/v2/$path"
+            try {
+                Services.fetch(root,endpoint,params)
+            } catch (e:java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                if (e is ApiFailure || e is javax.net.ssl.SSLPeerUnverifiedException || e.cause is java.security.cert.CertificateException) throw e
+                delay(600)
+                Services.fetch(root,endpoint,params)
             }
         }
     }
-    return emptyList()
+    suspend fun load(lanes:Int,manual:Long):List<Line> {
+        if (manual>0) return lines(manual,lanes)
+        if (Services["mode"]=="手动") return emptyList()
+        val title = source.film.name.withoutYear(source.film.year())
+        val year = source.film.year()
+        val (base,season)=seasonTitle(title)
+        val candidates = search(base)
+            .filter {
+                val date = it.optString("startDate").take(4)
+                val name = it.optString("animeTitle").substringBefore("【").substringBefore("〖")
+                val clean=name.replace(Regex("""[（(](?:19|20)\d{2}[）)]"""),"").trim()
+                val (other,index)=seasonTitle(clean)
+                other.normalTitle().removeSuffix(year)==base.normalTitle() && (season ?: 1)==(index ?: 1) &&
+                    (year.isEmpty() || date.toIntOrNull()==null || date==year)
+            }.sortedByDescending {
+                val platform=it.optString("animeTitle").substringAfterLast("from ","").trim()
+                (if (it.optString("startDate").startsWith(year)) 2 else 0) +
+                    (if (platform.isNotBlank() && source.name.contains(platform,true)) 1 else 0)
+            }
+        val episodeNumber = Regex("""(?:第\s*|^|EP)(\d+)(?:\D|$)""", RegexOption.IGNORE_CASE)
+        for (show in candidates.take(4)) {
+            val id = show.optLong("animeId")
+            if (id <= 0) continue
+            val episodes = episodes(id)
+            val entry = episodes.firstOrNull {
+                episodeNumber.find(it.optString("episodeTitle"))?.groupValues?.get(1)?.toIntOrNull()==number
+            } ?: episodes.singleOrNull()?.takeIf { number==1 && source.episodes.size==1 } ?: continue
+            val eid = entry.optLong("episodeId")
+            if (eid<=0) continue
+            val result=lines(eid,lanes)
+            if (result.isNotEmpty()) return result
+        }
+        return emptyList()
+    }
+    private suspend fun lines(eid:Long,lanes:Int):List<Line> {
+        val tag=LineKey(api,key,number,eid)
+        commentCache.get(tag)?.let { return it }
+        val raw = query("comment","episodeId","$eid","comment/$eid").entries("comments")
+        if (raw.isEmpty()) return emptyList()
+        val free = LongArray(lanes)
+        val last=LongArray(lanes) { -30000L }
+        val travel=Services["travel"].toLongOrNull() ?: 8
+        val interval=travel * when (Services["density"]) {
+            "密集" -> 160L
+            "稀疏" -> 900L
+            else -> 480L
+        }
+        val blocked=Services["block"].split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
+        val avoid=Services["overlap"]!="关闭"
+        val width=Services["size"].toIntOrNull() ?: 26
+        return raw.mapNotNull {
+            val time = it.optString("p").substringBefore(',').toDoubleOrNull() ?: return@mapNotNull null
+            val text = it.optString("m").trim().replace('\n',' ').take(32)
+            if (text.isBlank() || blocked.any { word -> text.contains(word,true) } || !time.isFinite() || time < 0) null else (time*1000).toLong() to text
+        }.sortedBy { it.first }.mapNotNull { (t,s) ->
+            val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
+            val lane = free.indices.filter { free[it]<=t && (!avoid || last[it]+safe<=t) }.minByOrNull { free[it] } ?: -1
+            if (lane < 0) null else {
+                free[lane] = t+maxOf(interval,safe)
+                last[lane]=t
+                Line(t,s,lane)
+            }
+        }.also { commentCache.put(tag,it) }
+    }
 }
 
 @Composable
-internal fun Comments(p: Playback, api: MoonApi) {
-    val lanes = Services["lanes"].toIntOrNull() ?: 5
-    val source = p.source
+internal fun Comments(p: Playback, track: CommentTrack) {
+    val height=when (Services["area"]) {
+        "上三分之一" -> 300
+        "上半屏" -> 450
+        "上四分之三" -> 675
+        else -> 900
+    }
+    val font = Services["size"].toIntOrNull() ?: 26
+    val lanes = minOf(Services["lanes"].toIntOrNull() ?: 5,(height/(1.35f*font)).toInt().coerceAtLeast(1))
+    DisposableEffect(track) { onDispose { if (p.notice.contains("弹幕")) p.notice="" } }
     val episode = p.episode
-    var lines by remember(source.key,episode) { mutableStateOf(emptyList<Line>()) }
-    LaunchedEffect(source.key,episode) {
-        p.notice = "正在匹配弹幕…"
+    var lines by remember(track,track.revision) { mutableStateOf(emptyList<Line>()) }
+    val manual=track.selected
+    LaunchedEffect(track,track.revision) {
+        track.status = "正在匹配弹幕…"
+        p.notice = track.status
         try {
-            lines = withContext(Dispatchers.Default) { comments(api,source,episode,lanes) }
+            lines = withContext(Dispatchers.Default) { track.load(lanes,manual) }
             android.util.Log.i("LemurPlayback", "comments=${lines.size} episode=$episode")
-            p.notice = if (lines.isEmpty()) "未匹配到本集弹幕" else "已加载 ${lines.size} 条弹幕"
+            p.notice = if (lines.isEmpty()) "暂无弹幕，请在弹幕面板手动匹配" else "已加载 ${lines.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             val reason = (e as? ApiFailure)?.reason ?: e.javaClass.simpleName
             android.util.Log.w("LemurPlayback","comments failed $reason")
             p.notice = "弹幕加载失败 · $reason"
         }
+        track.status=p.notice
         val message = p.notice
         delay(3200)
         if (message == p.notice) p.notice = ""
@@ -98,9 +173,8 @@ internal fun Comments(p: Playback, api: MoonApi) {
     if (lines.isEmpty()) return
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true } }
     val travel = (Services["travel"].toLongOrNull() ?: 8)*1000
-    val offset = Services["offset"].toLongOrNull() ?: 0
+    val offset = (Services["offset"].toLongOrNull() ?: 0)+track.offset
     val alpha = (Services["alpha"].toIntOrNull() ?: 90)*255/100
-    val font = Services["size"].toIntOrNull() ?: 26
     var time by remember { mutableLongStateOf(p.position) }
     LaunchedEffect(p.playing,p.position,p.speed) {
         val start = p.position
