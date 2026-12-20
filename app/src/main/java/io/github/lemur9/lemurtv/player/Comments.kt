@@ -175,6 +175,9 @@ internal fun Comments(p: Playback, track: CommentTrack) {
     val travel = (Services["travel"].toLongOrNull() ?: 8)*1000
     val offset = (Services["offset"].toLongOrNull() ?: 0)+track.offset
     val alpha = (Services["alpha"].toIntOrNull() ?: 90)*255/100
+    val widths = remember(lines, font, androidx.compose.ui.platform.LocalDensity.current.density) {
+        FloatArray(lines.size)
+    }
     var time by remember { mutableLongStateOf(p.position) }
     LaunchedEffect(p.playing,p.position,p.speed) {
         val start = p.position
@@ -188,17 +191,18 @@ internal fun Comments(p: Playback, track: CommentTrack) {
     Canvas(Modifier.fillMaxSize()) {
         val now = time-offset
         paint.textSize = font*density
+        paint.setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
+        paint.color = android.graphics.Color.WHITE
+        paint.alpha = alpha
+        val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340f else 115f)*density else 0f
         val begin = lines.binarySearchBy(now-travel) { it.ms }
         for (i in (if (begin<0) -begin-1 else begin) until lines.size) {
             val line = lines[i]
             if (line.ms > now) break
-            val x = size.width - (size.width+paint.measureText(line.text))*((now-line.ms)/travel.toFloat())
-            val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340f else 115f)*density else 0f
+            if (widths[i] == 0f) widths[i] = paint.measureText(line.text)
+            val x = size.width - (size.width+widths[i])*((now-line.ms)/travel.toFloat())
             val y = reserved + (line.lane+1)*paint.textSize*1.35f
             if (reserved > 0f && y > size.height - 265f*density) continue
-            paint.setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
-            paint.color = android.graphics.Color.WHITE
-            paint.alpha = alpha
             drawContext.canvas.nativeCanvas.drawText(line.text,x,y,paint)
         }
     }

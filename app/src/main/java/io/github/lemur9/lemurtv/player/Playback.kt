@@ -2,6 +2,7 @@ package io.github.lemur9.lemurtv.player
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.*
 import androidx.compose.runtime.*
 import io.github.lemur9.lemurtv.data.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -12,11 +13,8 @@ internal class Playback(
 ) : VideoEngine.Events {
     var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this))
         private set
-    private val recovery = Failover()
-    var recovering by mutableStateOf(false)
-        private set
-    private var automaticLoad = false
     private var switching = false
+    private var retry: Job? = null
     var source by mutableStateOf(initial)
         private set
     var episode by mutableIntStateOf(index)
@@ -52,11 +50,17 @@ internal class Playback(
         notice = ""
     }
 
-    fun tick(options: List<Source>, timing: SourceTiming) {
+    fun monitorAds(): Boolean {
+        val media = engine as? Media3Engine ?: return false
+        if (released || !rendered || panel.isNotEmpty() || error.isNotEmpty() || !media.ads.watching || !media.playWhenReady) return false
+        media.ads.check(media)
+        return true
+    }
+
+    fun tick() {
         if (released) return
-        recovery.tick(this, options, timing)
         if (error.isEmpty()) engine.poll()
-        if (rendered && panel.isEmpty() && error.isEmpty()) (engine as? Media3Engine)?.let { it.ads.check(it) }
+
         if (rendered && error.isEmpty()) {
             position = engine.currentPosition.coerceAtLeast(0)
             duration = engine.duration.coerceAtLeast(0)
@@ -80,7 +84,8 @@ internal class Playback(
         sync.save(source, episode, time, total)
     }
 
-    fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true, automatic: Boolean = false) {
+    fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true) {
+        cancelRetry()
         reveal()
         if (number !in 1..target.urls.size) {
             notice = "该来源没有第 $number 集"
@@ -90,9 +95,6 @@ internal class Playback(
         rendered = false
         engine.pause()
         playing = false
-        automaticLoad = automatic
-        recovering = false
-        recovery.start(target, number, automatic)
         source = target
         episode = number
         error = ""
@@ -106,10 +108,6 @@ internal class Playback(
         val url = target.urls[number - 1].toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
             error = "此线路没有可用的 HTTPS 地址，请换源"
-            if (engine is Media3Engine) {
-                recovery.failed(autoplay)
-                recovering = true
-            }
             loading = false
             return
         }
@@ -117,14 +115,42 @@ internal class Playback(
         engine.load(url, position, autoplay, speed)
     }
 
-    fun pause() {
-        recovery.pause()
-        engine.pause()
+    private fun cancelRetry() {
+        retry?.cancel()
+        retry = null
     }
 
-    fun exhausted() {
-        recovering = false
-        error = "暂无可用备用线路，请重试或手动换源"
+    fun retryCurrent(scope: CoroutineScope, api: MoonApi?) {
+        if (engine !is Media3Engine || api == null || error.isEmpty()) return toggle()
+        if (retry?.isActive == true) return
+        val current = source
+        val number = episode
+        error = "正在刷新当前线路…"
+        retry = scope.launch {
+            val refreshed = try {
+                withTimeoutOrNull(5000) { VideoSearch(api).detail(current.key) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            ensureActive()
+            retry = null
+            if (released || source !== current || episode != number || panel.isNotEmpty()) {
+                error = "请重试或手动换源"
+                return@launch
+            }
+            val same = refreshed?.takeIf {
+                it.key == current.key && it.group == current.group &&
+                    it.episodes.getOrNull(number - 1) == current.episodes[number - 1]
+            }
+            load(same ?: current, number, position)
+        }
+    }
+
+    fun pause() {
+        if (retry != null) {
+            cancelRetry()
+            error = "请重试或手动换源"
+        }
+        engine.pause()
     }
 
     fun switchEngine() {
@@ -164,8 +190,6 @@ internal class Playback(
         if (!rendered) {
             rendered = true
             switching = false
-            if (engine is Media3Engine) recovery.verified(source, episode)
-            if (automaticLoad) notice = "已切换至 ${source.name}"
             changed(source, episode)
             Log.i("LemurPlayback", "${engine.name} ready episode=$episode position=${engine.currentPosition} duration=${engine.duration}")
         }
@@ -200,20 +224,17 @@ internal class Playback(
     override fun failed(message: String) {
         if (released) return
         if (rendered && engine.currentPosition > 0) position = engine.currentPosition
-        if (engine is Media3Engine) {
-            recovery.failed(engine.playWhenReady)
-            recovering = true
-        }
         save()
         playing = false
         loading = false
-        error = "播放失败 · $message"
+        error = "当前线路播放失败，请重试或手动换源"
         Log.w("LemurPlayback", "engine=${engine.name} error=$message")
         reveal()
         if (switching) selected = 6
     }
 
     fun release() {
+        cancelRetry()
         save()
         released = true
         engine.release()

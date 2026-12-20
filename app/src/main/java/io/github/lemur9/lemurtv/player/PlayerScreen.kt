@@ -33,16 +33,16 @@ internal fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
     val p = remember { Playback(context, initial, episode, start, sync, changed) }
     val available = (listOf(p.source) + sources).distinctBy { it.key }
-    val latest by rememberUpdatedState(available)
     LaunchedEffect(p.source.key, p.episode, p.engine, p.error, p.duration > 0) {
         if (p.engine is Media3Engine) {
             if (p.error.isNotBlank()) timing.report(p.source, p.episode, false)
             else if (p.duration > 0) timing.report(p.source, p.episode, true)
         }
     }
-    if (p.engine is Media3Engine && (p.panel == "换源" || p.error.isNotEmpty())) {
+    if (p.engine is Media3Engine && p.panel == "换源") {
         ProbeSources(timing, available, p.episode)
     }
     val order = remember(p.panel, p.episode, p.source.key) {
@@ -122,7 +122,7 @@ internal fun PlayerScreen(
                 p.panel = ""
             }
             else -> when (p.selected) {
-                0 -> p.toggle()
+                0 -> p.retryCurrent(scope,api)
                 1 -> if (p.next) p.switchEpisode(p.episode + 1) else p.notice = "已经是最后一集"
                 2 -> open("选集")
                 3 -> open("换源")
@@ -159,8 +159,8 @@ internal fun PlayerScreen(
             }
             else -> if (event.repeatCount == 0) when (key) {
                 K.KEYCODE_MENU -> open("换源")
-                K.KEYCODE_MEDIA_PLAY_PAUSE -> p.toggle()
-                K.KEYCODE_MEDIA_PLAY -> p.engine.play()
+                K.KEYCODE_MEDIA_PLAY_PAUSE -> p.retryCurrent(scope,api)
+                K.KEYCODE_MEDIA_PLAY -> if (p.error.isNotEmpty()) p.retryCurrent(scope,api) else p.engine.play()
                 K.KEYCODE_MEDIA_PAUSE -> p.pause()
                 K.KEYCODE_MEDIA_NEXT -> if (p.next) p.switchEpisode(p.episode + 1)
                 K.KEYCODE_MEDIA_PREVIOUS -> if (p.episode > 1) p.switchEpisode(p.episode - 1)
@@ -179,12 +179,6 @@ internal fun PlayerScreen(
             else -> close()
         }
     }
-    LaunchedEffect(p.notice) {
-        if (p.notice.startsWith("已切换至")) {
-            delay(2400)
-            p.notice = ""
-        }
-    }
     DisposableEffect(p) {
         val owner = context as LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
@@ -198,9 +192,17 @@ internal fun PlayerScreen(
     }
     LaunchedEffect(p) {
         focus.requestFocus()
+        val lifecycle = (context as LifecycleOwner).lifecycle
+        var nextTick = 0L
         while (true) {
-            if ((context as LifecycleOwner).lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) p.tick(latest, timing)
-            delay(400)
+            val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            val monitoring = foreground && p.monitorAds()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (foreground && now >= nextTick) {
+                p.tick()
+                nextTick = now + 380
+            }
+            delay(if (monitoring) 80L else 400L)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)
@@ -219,15 +221,11 @@ internal fun PlayerScreen(
             enable(true)
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
-        val message = if (p.recovering) "" else p.error
-        if (p.recovering && p.panel.isEmpty()) {
-            Label("正在切换线路", 21, Mint, modifier = Modifier.align(Alignment.BottomEnd)
-                .padding(end = 74.dp, bottom = 244.dp))
-        }
+        val message = p.error
         if (p.loading && message.isEmpty() && p.panel.isEmpty() && !p.visible) {
             BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
         }
-        if (!p.loading && !p.recovering && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
+        if (!p.loading && message.isEmpty() && p.notice.isNotEmpty() && p.panel.isEmpty()) {
             Label(p.notice, 21, modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (p.visible) 245.dp else 68.dp)
                 .background(Night.copy(.82f), RoundedCornerShape(24.dp)).padding(22.dp, 10.dp))

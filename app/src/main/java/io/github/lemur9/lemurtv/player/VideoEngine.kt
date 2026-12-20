@@ -79,10 +79,13 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override val playWhenReady get() = player.playWhenReady
     override val ended get() = player.playbackState == Player.STATE_ENDED
     override val seekable get() = player.isCurrentMediaItemSeekable
+    private var stalls = 0
+    private var rendered = false
+    private var seeking = false
     override val diagnostics get() = listOf(
         "视频  ${player.videoFormat?.sampleMimeType ?: "—"}   ${player.videoFormat?.width ?: 0} × ${player.videoFormat?.height ?: 0}",
         "音频  ${player.audioFormat?.sampleMimeType ?: "—"}",
-        "已渲染 ${player.videoDecoderCounters?.renderedOutputBufferCount ?: 0} 帧    丢帧 ${player.videoDecoderCounters?.droppedBufferCount ?: 0}"
+        "已渲染 ${player.videoDecoderCounters?.renderedOutputBufferCount ?: 0} 帧    再缓冲 $stalls 次    丢帧 ${player.videoDecoderCounters?.droppedBufferCount ?: 0}"
     )
     override fun view(context: Context) = PlayerView(context).also {
         it.useController = false
@@ -96,6 +99,9 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         val item = MediaItem.Builder().setUri(target.toString()).apply {
             if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
+        stalls = 0
+        rendered = false
+        seeking = false
         ads.reset()
         player.setMediaItem(item, start)
         player.setPlaybackSpeed(speed)
@@ -103,8 +109,13 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         player.prepare()
     }
 
-    override fun onRenderedFirstFrame() = events.firstFrame()
+    override fun onRenderedFirstFrame() {
+        rendered = true
+        events.firstFrame()
+    }
     override fun onPlaybackStateChanged(state: Int) {
+        if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady) stalls++
+        if (state == Player.STATE_READY) seeking = false
         events.buffering(state == Player.STATE_BUFFERING)
         if (state == Player.STATE_ENDED) events.finished()
     }
@@ -112,7 +123,11 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun onPlayerError(error: PlaybackException) = events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
     override fun play() = player.play()
     override fun pause() = player.pause()
-    override fun seekTo(ms: Long) = player.seekTo(ms)
+    override fun seekTo(ms: Long) {
+        seeking = true
+        player.seekTo(ms)
+        if (player.playbackState == Player.STATE_READY) seeking = false
+    }
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {
         ads.close()

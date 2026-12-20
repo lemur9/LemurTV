@@ -67,8 +67,12 @@ internal fun Detail(
     val timing = remember { SourceTiming() }
     if (active == null) ProbeSources(timing, choices, episode)
     val ranked = choices.sortedBy { timing.score(it, episode) }
-    val selected = choices.find { it.key == manual } ?: choices.find { it.key == original }
-        ?: ranked.firstOrNull()
+    var initialKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val preferredKey = manual ?: original ?: initialKey
+    val selected = if (preferredKey == null) choices.firstOrNull() else choices.find { it.key == preferredKey }
+    LaunchedEffect(selected?.key) {
+        if (initialKey == null && selected != null) initialKey = selected.key
+    }
     val order = remember(panel) { ranked.map { it.key } }
     val displayed = choices.sortedBy { order.indexOf(it.key).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
     val entries = selected?.episodes.orEmpty()
@@ -78,6 +82,7 @@ internal fun Detail(
     val sourceMessage = when {
         service == null -> "离线预览"
         current.loading -> "查找中  ${current.done}/${current.total}"
+        preferredKey != null && selected == null && choices.isNotEmpty() -> "原线路暂不可用，请手动选择"
         current.error.isNotEmpty() -> current.error
         choices.isEmpty() && current.failures > 0 -> "部分来源请求失败"
         choices.isEmpty() -> "暂无匹配来源"
@@ -243,7 +248,7 @@ internal fun Detail(
                                             current = source.key == selected?.key) {
                                             manual = source.key
                                             direct = source
-                                            episode = chosen.coerceAtMost(source.episodes.size)
+                                            episode = episode.coerceIn(1,source.episodes.size)
                                             offset = -1
                                             prefs.edit().putString(id, source.key).putInt("episode:$id", episode).apply()
                                             closePanel()

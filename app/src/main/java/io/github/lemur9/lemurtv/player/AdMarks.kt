@@ -6,7 +6,7 @@ import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.security.MessageDigest
+import java.io.IOException
 
 internal class AdMarks(context: Context, private val client: OkHttpClient,
                        private val hashes: SegmentHashes,
@@ -21,14 +21,27 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
     private var last by mutableIntStateOf(-1)
     private var status by mutableStateOf("")
     private var confirm by mutableIntStateOf(-1)
-    private val verified = mutableMapOf<Int, String>()
-    init { hashes.active = enabled && rules.isNotEmpty() }
+    private var index = AdIndex(rules)
+    private var saving by mutableStateOf(false)
+    private var root: HttpUrl? = null
+    private val urls = mutableMapOf<Int,HttpUrl?>()
+    private var skippedUntil = -1L
+    private var lastJump = 0L
+    private var positionIndex = -1
+    private var previousHashCount = -1
+    private var target = -1L
+    init { hashes.active = enabled }
 
     fun reset() {
         scope.coroutineContext.cancelChildren()
-        if (base.isNotEmpty()) hashes.reset()
-        verified.clear()
-        hashes.active = enabled && rules.isNotEmpty()
+        hashes.reset()
+        saving = false
+        urls.clear()
+        root = null
+        skippedUntil = -1L
+        positionIndex = -1
+        target = -1L
+        confirm = -1
         segments = emptyList()
         first = -1
         last = -1
@@ -41,18 +54,38 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
         val list = playlist() ?: return -1
         if (!list.hasEndTag || list.segments.isEmpty()) return -1
         if (base != list.baseUri || segments !== list.segments) {
-            reset()
+            if (base.isNotEmpty()) reset()
             base = list.baseUri
+            root = base.toHttpUrlOrNull()
             segments = list.segments
         }
-        return segments.indexOfLast { it.relativeStartTimeUs <= ms * 1000 }
+        val found = segments.binarySearchBy(ms * 1000) { it.relativeStartTimeUs }
+        return if (found >= 0) found else -found - 2
     }
     fun open(ms: Long) {
+        if (saving) return
         first = locate(ms)
         last = first
         confirm = -1
-        status = if (first < 0) "仅支持已载入的 HLS 点播" else "左右微调，确认保存整段"
+        if (first < 0) {
+            status = "仅支持已载入的 HLS 点播"
+            return
+        }
+        // A short discontinuity is only an editing suggestion, never proof of an ad.
+        val group = segments[first].relativeDiscontinuitySequence
+        var a = first
+        var b = first
+        while (a > 0 && first - a < 30 && segments[a-1].relativeDiscontinuitySequence == group) a--
+        while (b < segments.lastIndex && b - first < 30 && segments[b+1].relativeDiscontinuitySequence == group) b++
+        if (a > 0 && b < segments.lastIndex && b - a < 30 &&
+            end(b) - segments[a].relativeStartTimeUs / 1000 in 1500L..90000L) {
+            first = a
+            last = b
+        }
+        status = "确认标记 ${last-first+1} 个分片"
     }
+    val watching get() = enabled && rules.isNotEmpty()
+
     private fun end(i: Int) = segments[i].run { (relativeStartTimeUs + durationUs + 999) / 1000 }
     private fun signature(i: Int, j: Int) = (i..j).joinToString(",") { segments[it].durationUs.toString() }
     fun menu() = buildList {
@@ -67,35 +100,42 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
         }
     }
     fun adjust(row: Int, delta: Int) {
-        if (first < 0) return
+        if (first < 0 || saving || row !in 0..1) return
         if (row == 0) first = (first + delta).coerceIn(maxOf(0,last-29),last)
         if (row == 1) last = (last + delta).coerceIn(first,minOf(first+29,segments.lastIndex))
         status = "确认保存 ${last-first+1} 个分片"
     }
     private fun write(next: List<String>) {
         rules = next.distinct()
+        index = AdIndex(rules)
+        positionIndex = -1
         prefs.edit().putStringSet("marks", rules.toSet()).apply()
-        hashes.active = enabled && rules.isNotEmpty()
+        hashes.active = enabled
     }
     fun select(row: Int) {
+        if (saving) return
         val index = row - if (first >= 0) 2 else 0
         when {
             index <= 0 && first >= 0 -> {
                 val a = first
                 val b = last
+                saving = true
                 status = "正在核验…"
                 verify(a,b) { rule ->
+                    saving = false
                     if (rule == null) status = "核验失败，未保存"
                     else {
-                        write(rules + rule)
-                        verified[a] = rule
-                        status = "已保存，返回继续播放"
+                        val duplicate = rule in rules
+                        if (!duplicate) write(rules + rule)
+                        status = if (duplicate) "指纹已存在" else "已保存，返回继续播放"
+                        android.util.Log.i("LemurAds","saved parts=${b-a+1} rules=${rules.size}")
                     }
                 }
             }
             index == 1 -> {
+                positionIndex = -1
                 enabled = !enabled
-                hashes.active = enabled && rules.isNotEmpty()
+                hashes.active = enabled
                 prefs.edit().putBoolean("enabled",enabled).apply()
             }
             index >= 2 && index-2 in rules.indices -> {
@@ -107,71 +147,78 @@ internal class AdMarks(context: Context, private val client: OkHttpClient,
             }
         }
     }
+    private fun url(i: Int): HttpUrl? = urls.getOrPut(i) {
+        val part = segments[i]
+        if (part.byteRangeLength != -1L || part.fullSegmentEncryptionKeyUri != null || part.drmInitData != null) null
+        else root?.resolve(part.url)?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+    }
+
     private fun verify(a: Int, b: Int, done: (String?) -> Unit) {
-        val root = base.toHttpUrlOrNull() ?: return done(null)
-        val parts = segments.subList(a,b+1).toList()
+        val parts = (a..b).map { url(it) ?: return done(null) }
         val sig = signature(a,b)
+        val cache = hashes.values
         scope.launch {
             val result = try {
-                withContext(Dispatchers.IO) {
-                    val partsHash = mutableListOf<String>()
-                    for (part in parts) {
-                        ensureActive()
-                        require(part.byteRangeLength == -1L && part.fullSegmentEncryptionKeyUri == null)
-                        val url = requireNotNull(root.resolve(part.url))
-                        require(url.isHttps && url.username.isEmpty() && url.password.isEmpty())
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        client.newCall(Request.Builder().url(url).build()).execute().use { res ->
-                            require(res.code == 200)
-                            val stream = res.body.byteStream()
-                            val buf = ByteArray(32768)
-                            var total = 0
-                            while (true) {
-                                ensureActive()
-                                val n = stream.read(buf)
-                                if (n < 0) break
-                                total += n
-                                require(total <= 24*1024*1024)
-                                digest.update(buf,0,n)
-                            }
-                            require(total > 0)
-                            partsHash += digest.digest().joinToString("") { "%02x".format(it) }
-                        }
-                    }
-                    sig + "|" + partsHash.joinToString(":")
+                val partsHash = parts.map { address ->
+                    cache[address] ?: downloadHash(address).also { cache[address] = it }
                 }
+                sig + "|" + partsHash.joinToString(":")
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             done(result)
         }
     }
+
+    private suspend fun downloadHash(address: HttpUrl): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(Request.Builder().url(address).header("User-Agent","LemurTV/0.1 Media3").build())
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { cont.resumeWith(Result.failure(e)) }
+            override fun onResponse(call: Call, response: Response) {
+                cont.resumeWith(runCatching {
+                    response.use {
+                        require(it.code == 200)
+                        val source = okio.HashingSource.sha256(it.body.source())
+                        val buffer = okio.Buffer()
+                        var total = 0L
+                        while (cont.isActive) {
+                            val n = source.read(buffer,32768)
+                            if (n < 0) break
+                            buffer.clear()
+                            total += n
+                            require(total <= 24L*1024*1024)
+                        }
+                        require(cont.isActive && total > 0)
+                        source.hash.hex()
+                    }
+                })
+            }
+        })
+    }
+
+    private fun matches(i: Int): Boolean {
+        val address = url(i) ?: return false
+        return index.matches(hashes.values[address],segments[i].durationUs)
+    }
+
     fun check(engine: Media3Engine) {
-        if (!enabled || rules.isEmpty() || !engine.playWhenReady) return
+        if (!enabled || rules.isEmpty() || !engine.playWhenReady || !engine.seekable) return
         val ms = engine.currentPosition
-        val now = locate(ms)
-        if (now < 0) return
-        for ((start,rule) in verified) {
-            if (rule !in rules) continue
-            val stop = end(start + rule.substringBefore('|').count { it == ',' })
-            if (now >= start && ms < stop && stop < engine.duration) {
-                engine.seekTo(stop)
-                android.util.Log.i("LemurPlayback","ad skip $ms -> $stop")
-                return
-            }
+        val current = locate(ms)
+        if (current < 0) return
+        val count = hashes.values.size
+        if (current != positionIndex || previousHashCount != count) {
+            positionIndex = current
+            previousHashCount = count
+            var i = current
+            while (i < segments.size && matches(i)) i++
+            target = if (i > current) end(i-1) else -1
         }
-        val root = base.toHttpUrlOrNull() ?: return
-        for (rule in rules) {
-            val sig = rule.substringBefore('|')
-            val count = sig.count { it == ',' }
-            for (i in maxOf(0,now-count)..minOf(now+2,segments.lastIndex-count)) {
-                if (verified.containsKey(i) || signature(i,i+count) != sig) continue
-                val matches = rule.substringAfter('|').split(':').withIndex().all { (k,hash) ->
-                    val part = segments[i+k]
-                    val url = root.resolve(part.url)
-                    url != null && part.byteRangeLength == -1L && part.fullSegmentEncryptionKeyUri == null &&
-                        hashes.values[url] == hash
-                }
-                if (matches) verified[i] = rule
-            }
-        }
+        if (target <= ms || target > engine.duration) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (skippedUntil == target && now - lastJump < 1600) return
+        lastJump = now
+        skippedUntil = target
+        engine.seekTo(target)
+        android.util.Log.i("LemurAds","skip $ms -> $target first=${current+1}")
     }
 }
