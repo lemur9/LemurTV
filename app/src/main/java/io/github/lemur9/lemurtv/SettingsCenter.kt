@@ -118,6 +118,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                     when (page) {
                         "手机配置" -> PhoneSettings(remote)
                         "账户与设备" -> DeviceSettings(account,catalog)
+                        "关于与更新" -> UpdateSettings()
                         "清理缓存" -> CacheSettings(search) { message=it }
                         else -> sections.getValue(page).forEach { k ->
                             if (!visible(k,options)) return@forEach
@@ -184,25 +185,72 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
 
 @Composable
 private fun DeviceSettings(account: Account,catalog: Catalog) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName }
-    val remote=(androidx.activity.compose.LocalActivity.current as MainActivity).remote
-    Row(horizontalArrangement=Arrangement.spacedBy(18.dp)) {
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Label(account.scope.substringAfter('|'),36,Mint,true)
-            Label("${android.os.Build.MODEL}     ·     LemurTV  v$version",21,Muted)
-            Label("媒体服务    ${account.address}",22)
-            val address=remember { lanAddress() }
-            Label("局域网 IP    ${address ?: "未连接"}",23)
+    val activity = androidx.activity.compose.LocalActivity.current as MainActivity
+    val name = account.scope.substringAfter('|')
+    val address = remember { lanAddress() }
+    Row(Modifier.fillMaxWidth().background(Mint.copy(.07f),RoundedCornerShape(18.dp)).padding(24.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Box(Modifier.size(76.dp).background(Mint, RoundedCornerShape(22.dp)),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Label(name.take(1).uppercase(),32,Night,true)
         }
+        Spacer(Modifier.width(22.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(name,30,Color.White,true)
+            Label(account.address,20,Muted)
+        }
+        Label("已登录",21,Mint)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        DeviceInfo("设备型号", android.os.Build.MODEL)
+        DeviceInfo("系统版本", "Android " + android.os.Build.VERSION.RELEASE)
+        DeviceInfo("局域网 IP", address ?: "未连接")
     }
     if (catalog.missing.isNotEmpty()) FailureNotice("暂不可用 · ${catalog.missing.joinToString()}")
     if (account.error.isNotEmpty()) Label(account.error,22)
-    SettingRow("刷新首页") { account.retry() }
+    Spacer(Modifier.height(12.dp))
     var confirm by remember { mutableStateOf(false) }
-    SettingRow(if (confirm) "再次确认退出登录" else "退出本机登录") {
-        if (confirm) { remote.stop(); account.signOut() } else confirm=true
+    LaunchedEffect(confirm) { if (confirm) { delay(4000); confirm = false } }
+    SettingRow(if (confirm) "再次确认退出登录" else "退出本机登录", modifier = Modifier.onFocusChanged {
+        if (!it.hasFocus) confirm = false
+    }) {
+        if (confirm) { activity.remote.stop(); account.signOut() } else confirm=true
     }
+}
+
+@Composable
+private fun RowScope.DeviceInfo(name: String, value: String) {
+    Column(Modifier.weight(1f).background(Color.White.copy(.045f),RoundedCornerShape(16.dp)).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Label(name,20,Muted)
+        Label(value,24,Color.White,true)
+    }
+}
+
+@Composable
+private fun UpdateSettings() {
+    val activity = androidx.activity.compose.LocalActivity.current as MainActivity
+    val updates = activity.updates
+    Row(Modifier.fillMaxWidth().background(Night,RoundedCornerShape(18.dp)).padding(26.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Image(androidx.compose.ui.res.painterResource(R.drawable.lemur), null, Modifier.size(92.dp))
+        Spacer(Modifier.width(20.dp))
+        Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Label("LemurTV",34,Color.White,true)
+            Label("v${updates.version}    ·    " + if (updates.debug) "调试版" else "正式版",21,Muted)
+        }
+        Label(updates.status,21,Mint,modifier=Modifier.widthIn(max=465.dp))
+    }
+    SettingRow(updates.action) { updates.activate(activity) }
+    SettingRow("自动下载新版本", if (updates.automatic) "开启" else "关闭",
+        Modifier.onPreviewKeyEvent { e ->
+            if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) false
+            else {
+                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) updates.toggle()
+                true
+            }
+        }, arrow=false) { updates.toggle() }
+    Label(if (updates.automatic) "打开应用时检查更新，下载后由你确认安装。" else "仅在手动检查时查询新版本。",20,Muted)
 }
 
 internal fun lanAddress() = runCatching {

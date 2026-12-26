@@ -7,6 +7,13 @@ import androidx.activity.viewModels
 import androidx.tv.material3.MaterialTheme
 
 class MainActivity : ComponentActivity() {
+    internal val updates by viewModels<AppUpdates>()
+
+    override fun onStart() {
+        super.onStart()
+        updates.startup()
+    }
+
     internal val remote by lazy { WebRemote(this) }
 
     override fun onStop() {

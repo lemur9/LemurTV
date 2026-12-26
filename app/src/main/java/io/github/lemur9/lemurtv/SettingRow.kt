@@ -23,7 +23,7 @@ internal fun SettingRow(name: String, value: String = "", modifier: Modifier = M
         current -> Mint
         else -> Color.White
     }
-    Row(modifier.fillMaxWidth().height(if (section) 65.dp else 76.dp).onFocusChanged { focused = it.isFocused }
+    Row(modifier.fillMaxWidth().height(if (section) 57.dp else 76.dp).onFocusChanged { focused = it.isFocused }
         .clip(RoundedCornerShape(14.dp)).background(when {
             focused -> Mint
             current -> Mint.copy(.1f)

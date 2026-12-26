@@ -30,6 +30,7 @@ internal fun Header(target: (String) -> Modifier, active: String = "首页", nav
             delay(60000 - System.currentTimeMillis() % 60000)
         }
     }
+    val updateReady = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.updates?.canInstall == true
     Row(Modifier.fillMaxWidth().padding(horizontal = 80.dp).height(122.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.lemur), null, Modifier.width(65.dp))
@@ -38,7 +39,10 @@ internal fun Header(target: (String) -> Modifier, active: String = "首页", nav
         Label("TV", 36, Mint, true)
         Spacer(Modifier.width(52.dp))
         tabs.forEach { tab ->
-            if (tab == "搜索") Spacer(Modifier.weight(1f))
+            if (tab == "搜索") {
+                Spacer(Modifier.weight(1f))
+                if (updateReady) Label("更新已就绪", 19, Mint, modifier = Modifier.padding(end = 14.dp))
+            }
             Box(contentAlignment = Alignment.BottomCenter) {
                 Action(tab, target("tab:$tab").focusProperties {
                     up = FocusRequester.Cancel

@@ -28,7 +28,8 @@ internal val sections = linkedMapOf(
     "影片资料" to listOf("tmdb","key","tmdbImage"),
     "动漫与放送" to listOf("scheduleMode","schedule","bgm","bgmRoute","bgmImage","bgmCdn"),
     "清理缓存" to emptyList(),
-    "账户与设备" to emptyList()
+    "账户与设备" to emptyList(),
+    "关于与更新" to emptyList()
 )
 internal val labels = mapOf(
     "dataRoute" to "豆瓣片单来源", "douban" to "片单服务地址", "direct" to "豆瓣接口地址",
