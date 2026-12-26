@@ -26,6 +26,7 @@ internal object RemoteSettings {
                 val item = JSONObject().put("id",key).put("name",labels.getValue(key).substringBefore(" ·"))
                     .put("value",if (secret) "" else value).put("secret",secret).put("set",saved.isNotEmpty())
                     .put("url",key in urls).put("number",key in ranges)
+                if (list != null && FOLLOW_SITE in list) item.put("follow", FOLLOW_SITE)
                 condition(key)?.let { (parent,allowed) ->
                     item.put("parent",parent).put("allowed",JSONArray(allowed))
                 }

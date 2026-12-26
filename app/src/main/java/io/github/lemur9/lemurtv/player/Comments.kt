@@ -31,8 +31,10 @@ internal val commentCache = object : android.util.LruCache<LineKey,List<Line>>(1
 
 internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     private val prefs:android.content.SharedPreferences) {
-    private val root = Services["dan"]
-    private val identity=listOf(api.server,root,Services["token"],source.group,source.key,number).joinToString("|")
+    private val root = Services.comments(api.server)
+    private val independent = Services["danMode"] == "独立接口"
+    private val token = if (independent) Services["token"] else ""
+    private val identity=listOf(api.server,root,token,source.group,source.key,number).joinToString("|")
     private val key=android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
         .digest(identity.toByteArray()),android.util.Base64.NO_WRAP)
     var selected by mutableLongStateOf(prefs.getLong(key,0))
@@ -59,14 +61,13 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         .optJSONObject("bangumi")?.entries("episodes").orEmpty().filter { it.optLong("episodeId")>0 }
     private suspend fun query(name: String, key: String, value: String, path: String): JSONObject {
         val args = mapOf(key to value)
-        android.util.Log.i("LemurPlayback","comments request $name direct=${root.isNotBlank()}")
+        android.util.Log.i("LemurPlayback","comments request $name independent=$independent")
         if (root.isBlank()) throw ApiFailure("未设置弹幕地址")
-        return if (Services["danMode"] == "兼容接口") {
+        return if (!independent) {
             if (root == api.server) api.get("danmaku/$name",args)
             else Services.fetch(root,"api/danmaku/$name",args)
         }
         else {
-            val token = Services["token"]
             val prefix = if (token.isEmpty()) "" else android.net.Uri.encode(token) + "/"
             val params = when (name) {
                 "search" -> args

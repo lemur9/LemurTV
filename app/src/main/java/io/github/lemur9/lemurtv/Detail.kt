@@ -17,18 +17,18 @@ import io.github.lemur9.lemurtv.player.*
 
 @Composable
 internal fun Detail(
-    film: Film, history: Film?, sync: HistorySync?, search: SearchState, prefs: SharedPreferences,
+    film: Film, history: Film?, sync: HistorySync, search: SearchState, prefs: SharedPreferences,
     saved: Boolean, toggle: (Source?) -> Unit, expired: () -> Unit
 ) {
     val service = search.service
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(app) {
-        if (service != null) io.github.lemur9.lemurtv.player.SeekCache.prepare(app)
+        io.github.lemur9.lemurtv.player.SeekCache.prepare(app)
     }
     val choice = remember(film.id) { SourceChoice(prefs, film, history) }
     val progress = choice.progress
-    LaunchedEffect(history, sync?.history?.films) {
-        val records = sync?.history?.recordsFor(history ?: film).orEmpty()
+    LaunchedEffect(history, sync.history.films) {
+        val records = sync.history.recordsFor(history ?: film).orEmpty()
         progress.merge(records + listOfNotNull(history))
     }
     val original = remember {
@@ -58,10 +58,6 @@ internal fun Detail(
     val fromSearch = retry == 0 && film.id.startsWith("search:") && search.query.isNotEmpty() &&
         search.results.sources.any { it.matches(film) }
     LaunchedEffect(retry) {
-        if (service == null) {
-            result = Results(loading = false)
-            return@LaunchedEffect
-        }
         try {
             coroutineScope {
                 val preferred = manual ?: original
@@ -99,7 +95,6 @@ internal fun Detail(
     val summary = selected?.description?.ifBlank { film.intro } ?: film.intro
     val failed = !current.loading && choices.isEmpty() && (current.failures > 0 || current.error.isNotBlank())
     val sourceMessage = when {
-        service == null -> "离线预览"
         current.loading -> "查找中  ${current.done}/${current.total}"
         preferredKey != null && selected == null && choices.isNotEmpty() -> "原线路暂不可用，请手动选择"
         failed -> ""
@@ -110,14 +105,13 @@ internal fun Detail(
     }
     fun play(index: Int) {
         val target = selected ?: return
-        if (sync == null) return
         start = progress.resume(index)
         active = target
         episode = index
     }
     val playing = active
-    if (playing != null && sync != null) {
-        PlayerScreen(playing, episode, start, choices, timing, sync, progress, service?.api, { source, number ->
+    if (playing != null) {
+        PlayerScreen(playing, episode, start, choices, timing, sync, progress, service.api, { source, number ->
             manual = source.key
             direct = source
             episode = number
@@ -141,7 +135,7 @@ internal fun Detail(
     LaunchedEffect(Unit) { if (!resumeGrid || count <= 1) first.requestFocus() }
     Box(Modifier.fillMaxSize()) {
         val backdrop by produceState<String?>(null, film) {
-            value = try { Services.backdrop(film, search.service?.api?.server.orEmpty()) }
+            value = try { Services.backdrop(film, service.api.server) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
         }

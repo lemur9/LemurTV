@@ -64,13 +64,15 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
         when {
             api != null && url.startsWith(api.server + "/api/image-proxy?") ->
                 raw?.queryParameter("url")?.toHttpUrlOrNull()
-            Services["bgmRoute"] == "站点代理" -> raw
+            raw?.host == "lain.bgm.tv" && Services["bgmRoute"] == "站点代理" -> raw
+            raw?.host?.endsWith(".doubanio.com") == true && Services["imageRoute"] == "站点代理" -> raw
             else -> null
-        }?.takeIf { it.host == "lain.bgm.tv" && it.encodedPath.startsWith("/pic/cover/") }
+        }?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
+            (it.host == "lain.bgm.tv" || it.host.endsWith(".doubanio.com")) }
     }
     val model by key(url,api) {
         produceState<Any?>(if (address == null || api == null) url else null) {
-            if (address != null && api != null) value = api.calendarCover(address) ?: address.toString()
+            if (address != null && api != null) value = api.siteCover(address) ?: address.toString()
         }
     }
     val context = LocalContext.current

@@ -18,7 +18,7 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 
 internal class SearchState(
-    val service: VideoSearch?, private val prefs: SharedPreferences,
+    val service: VideoSearch, private val prefs: SharedPreferences,
     private val scope: CoroutineScope, val expired: () -> Unit
 ) {
     val input = TextFieldState()
@@ -47,7 +47,6 @@ internal class SearchState(
         if (!live) input.setTextAndPlaceCursorAtEnd(name)
         query = name
         if (!live) record(name)
-        if (service == null) return
         results = Results()
         job = scope.launch {
             try {
@@ -79,11 +78,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
             .distinctBy { it.id }.take(14)
     }
     val cards = remember(active, result, typed) {
-        when {
-            !active -> emptyList()
-            catalog.preview -> catalog.all.filter { it.name.containsQuery(typed) }
-            else -> result.ranked(typed)
-        }
+        if (active) result.ranked(typed) else emptyList()
     }
     var page by rememberSaveable(typed) { mutableIntStateOf(0) }
     val lastIndex = cards.indexOfFirst { it.id == last }
@@ -163,7 +158,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                 state.input.clearText()
                 input.requestFocus()
             }
-            if (state.service != null) ChipButton("手机输入", Modifier.width(180.dp).focusRequester(phoneButton)) {
+            ChipButton("手机输入", Modifier.width(180.dp).focusRequester(phoneButton)) {
                 phone = !phone
                 if (phone && remote.link.isBlank()) lanAddress()?.let { remote.start(it, search = true) }
                 else if (!phone && remote.searchOnly) remote.stop()

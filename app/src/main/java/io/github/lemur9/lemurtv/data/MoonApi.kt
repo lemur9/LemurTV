@@ -33,10 +33,12 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
 
     // Only the site's own image endpoint sees its cookie. Never follow a redirect or
     // pass the authenticated request to Coil, even when a poster URL came from the site.
-    suspend fun calendarCover(image: HttpUrl): ByteArray? {
-        if (!image.isHttps || image.host != "lain.bgm.tv" || image.port != 443 ||
+    suspend fun siteCover(image: HttpUrl): ByteArray? {
+        val allowed = (image.host == "lain.bgm.tv" && image.encodedPath.startsWith("/pic/cover/")) ||
+            (image.host.endsWith(".doubanio.com") && image.encodedPath.startsWith("/view/"))
+        if (!allowed || !image.isHttps || image.port != 443 ||
             image.username.isNotEmpty() || image.password.isNotEmpty() || image.query != null ||
-            !image.encodedPath.startsWith("/pic/cover/")) return null
+            image.fragment != null) return null
         val url = image.toString()
         covers.get(url)?.let { return it }
         val auth = session?.takeIf { it.server == server } ?: return null

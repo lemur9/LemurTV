@@ -24,7 +24,7 @@ private fun homeSettings(): List<String> {
     val image = Services["imageRoute"].ifBlank { "直连" }
     return listOf(route, when (route) {
         "原生接口" -> Services["direct"]
-        "兼容接口" -> Services["douban"]
+        CUSTOM_SITE -> Services["douban"]
         else -> ""
     },image,when (image) {
         "自定义" -> Services["image"]
@@ -83,7 +83,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
         if (queued == 0) {
             val reload = initialHome != homeSettings()
             if (tab == null) back() else navigate(tab)
-            if (reload && !catalog.preview) {
+            if (reload) {
                 search.reset()
                 account.retry()
             }
@@ -159,7 +159,20 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                         else -> "提前加载 30 秒，保留已播画面 30 秒"
                     }
                     "片头与片尾" -> if (options["intro"]=="开启") "需要在影片资料中配置 TMDB，识别服务将收到影片编号" else ""
-                    "影片资料","弹幕","片单与海报","动漫与放送" -> "仅填写可信的 HTTPS 地址，留空不连接"
+                    "弹幕","片单与海报","动漫与放送" -> {
+                        val mode = when (page) {
+                            "弹幕" -> "danMode"
+                            "片单与海报" -> "dataRoute"
+                            else -> "scheduleMode"
+                        }
+                        when (options[mode]) {
+                            FOLLOW_SITE -> "使用 ${account.address}"
+                            CUSTOM_SITE -> "填写兼容站点的 HTTPS 根地址"
+                            "关闭" -> ""
+                            else -> "仅填写可信的 HTTPS 地址"
+                        }
+                    }
+                    "影片资料" -> "仅填写可信的 HTTPS 地址，留空不连接"
                     "清理缓存" -> "不会删除观看历史或收藏"
                     else -> ""
                 }
@@ -176,19 +189,19 @@ private fun DeviceSettings(account: Account,catalog: Catalog) {
     val remote=(androidx.activity.compose.LocalActivity.current as MainActivity).remote
     Row(horizontalArrangement=Arrangement.spacedBy(18.dp)) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Label(if (catalog.preview) "离线预览" else account.scope.substringAfter('|'),36,Mint,true)
+            Label(account.scope.substringAfter('|'),36,Mint,true)
             Label("${android.os.Build.MODEL}     ·     LemurTV  v$version",21,Muted)
-            if (!catalog.preview) Label("媒体服务    ${account.address}",22)
+            Label("媒体服务    ${account.address}",22)
             val address=remember { lanAddress() }
             Label("局域网 IP    ${address ?: "未连接"}",23)
         }
     }
     if (catalog.missing.isNotEmpty()) FailureNotice("暂不可用 · ${catalog.missing.joinToString()}")
     if (account.error.isNotEmpty()) Label(account.error,22)
-    if (!catalog.preview) SettingRow("刷新首页") { account.retry() }
+    SettingRow("刷新首页") { account.retry() }
     var confirm by remember { mutableStateOf(false) }
-    SettingRow(if (catalog.preview) "连接服务" else if (confirm) "再次确认退出登录" else "退出本机登录") {
-        if (catalog.preview || confirm) { remote.stop(); account.signOut() } else confirm=true
+    SettingRow(if (confirm) "再次确认退出登录" else "退出本机登录") {
+        if (confirm) { remote.stop(); account.signOut() } else confirm=true
     }
 }
 

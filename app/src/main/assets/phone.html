@@ -17,6 +17,13 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 [hidden]{display:none!important}#msg{max-width:52%;font-size:14px}
 </style>
 <header><h1>Lemur<span>TV</span></h1><small id="status">正在连接</small></header>
+<section id="loginPage" hidden>
+ <h2>登录电视</h2>
+ <label for="server">服务地址</label>
+ <input id="server" type="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="2048" placeholder="服务域名或 HTTPS 地址" enterkeyhint="go">
+ <p id="loginNote" role="status">输入域名后，前往你的站点确认登录。</p>
+ <button id="continueLogin" class="on" style="width:100%">继续登录</button>
+</section>
 <section id="live" hidden>
  <h2>搜索影片</h2>
  <div class="flex"><input id="titleInput" type="search" autocomplete="off" maxlength="100" placeholder="输入片名" enterkeyhint="search"><button id="clearQuery">清空</button></div>
@@ -34,8 +41,9 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <script>/*BUNDLE*/</script>
 <script>
 const $=id=>document.getElementById(id),make=tag=>document.createElement(tag)
+const loginMode=location.hash.startsWith('#login.')
 const liveMode=location.hash.startsWith('#search.')
-const key=Uint8Array.from(atob(location.hash.slice(liveMode?8:1).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+const key=Uint8Array.from(atob(location.hash.slice(loginMode?7:liveMode?8:1).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
 history.replaceState(null,'','/')
 async function rpc(op,data={}){
  const iv=crypto.getRandomValues(new Uint8Array(12));iv[0]=0
@@ -59,7 +67,10 @@ function change(item,input,clear=false){
  $('save').disabled=busy||!Object.keys(edits).length
 }
 function refresh(){
- for(const [item,box] of rules)box.hidden=!item.allowed.includes($(item.parent).value)
+ for(const [item,box] of rules){
+  if(item.parent)box.hidden=!item.allowed.includes($(item.parent).value)
+  else box.hidden=$(item.id).value!==item.follow
+ }
 }
 function field(section,item){
  const box=make('div')
@@ -92,7 +103,12 @@ function field(section,item){
   const b=make('button');b.textContent='清除'
   b.onclick=()=>{input.value='';change(item,input,true);out.hidden=false;out.textContent='保存后清除'};row.append(b)
  }
- box.append(label,row,out);section.append(box)
+ box.append(label,row,out)
+ if(item.follow){
+  const note=make('p');note.textContent='自动使用电视当前登录的站点，切换账号后同步更新。'
+  box.append(note);rules.push([item,note])
+ }
+ section.append(box)
 }
 async function load(){
  const groups=$('groups'),opened=[...groups.querySelectorAll('details[open]')].map(s=>s.firstChild.textContent)
@@ -120,7 +136,31 @@ function tab(config){
 }
 $('config').onclick=()=>tab(true);$('remote').onclick=()=>tab(false)
 for(const b of $('pad').querySelectorAll('button'))b.onclick=()=>rpc(b.id).then(()=>$('status').textContent='电视已连接').catch(()=>$('status').textContent='请重新扫码')
-if(liveMode){
+if(loginMode){
+ document.querySelector('nav').hidden=true;$('settings').hidden=true;$('loginPage').hidden=false
+ document.title='LemurTV · 登录电视';$('status').textContent='扫码登录'
+ const field=$('server'),note=$('loginNote'),button=$('continueLogin')
+ field.onkeydown=e=>{if(e.key==='Enter')button.click()}
+ button.onclick=async()=>{
+  const raw=field.value.trim()
+  if(!raw){note.textContent='请输入服务地址';return}
+  let server
+  try{
+   const full=raw.includes('://')
+   if(!full && /[^\p{L}\p{M}\p{N}.-]/u.test(raw))throw Error()
+   server=new URL(full?raw:'https://'+raw)
+   if(!full && (server.hostname.length>253 || !/^[a-z]/.test(server.hostname.split('.').pop()) ||
+      !server.hostname.includes('.') || server.hostname.split('.').some(s=>!s||s.length>63||s.startsWith('-')||s.endsWith('-'))))throw Error()
+   if(server.protocol!=='https:'||server.username||server.password||server.search||server.hash)throw Error()
+  }catch{note.textContent='请输入域名，或填写完整的 HTTPS 地址';return}
+  button.disabled=true;note.textContent='正在连接 '+server.host+'…'
+  try{
+   const target=new URL((await rpc('login',{address:server.href})).url)
+   if(target.origin!==server.origin||target.username||target.password)throw Error()
+   location.replace(target.href)
+  }catch(e){button.disabled=false;note.textContent=/[一-龥]/.test(e.message)?e.message:'连接失败，请在电视上重新扫码'}
+ }
+}else if(liveMode){
  document.querySelector('nav').hidden=true;$('settings').hidden=true;$('live').hidden=false
  document.title='LemurTV · 搜索'
  const box=$('titleInput'),note=$('liveStatus')

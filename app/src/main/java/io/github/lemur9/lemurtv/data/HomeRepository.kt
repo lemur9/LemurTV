@@ -39,7 +39,7 @@ internal class HomeRepository(private val api: MoonApi) {
             val elapsed = if (time < 60) "$time 秒" else "${time / 60} 分钟"
             val watched = (episode?.let { "第 $it 集 · " } ?: "") +
                 if (total > 0 && total - time <= 5) "已看完" else "观看中 · $elapsed"
-            val film = Film(0, name, "", year, item.text("source_name"), progress, watched, episode,
+            val film = Film(name, "", year, item.text("source_name"), progress, watched, episode,
                 "record:$key", cover(item.text("cover")), searchTitle = item.text("search_title").withoutYear(year).ifBlank { name },
                 positionMs = time * 1000, durationMs = total * 1000, savedAt = item.optLong("save_time"), episodePoints = item.episodePoints())
             item.optLong("save_time") to film
@@ -56,8 +56,9 @@ internal class HomeRepository(private val api: MoonApi) {
             "热门动漫" to { category("tv", "tv", "tv_animation", "动漫") },
             "纪录片" to { category("tv", "tv", "tv_documentary", "纪录片") }
         )
-        if (Services["dataRoute"] !in listOf("原生接口","兼容接口") ||
-            Services[if (Services["dataRoute"]=="原生接口") "direct" else "douban"].isBlank()) {
+        val source = if (Services["dataRoute"] == "原生接口") Services["direct"]
+            else Services.station("dataRoute", "douban", api.server)
+        if (source.isBlank()) {
             requests.keys.retainAll(setOf("继续观看"))
         }
         val rows = requests.keys.associateWith { cached[it].orEmpty() }.toMutableMap()

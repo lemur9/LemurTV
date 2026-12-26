@@ -18,30 +18,28 @@ import io.github.lemur9.lemurtv.data.libraryKey
 
 @Composable
 internal fun Profile(
-    account: Account, startHistory: Boolean, favorites: List<Film>, history: List<Film>,
-    navigate: (String) -> Unit, open: (Film) -> Unit, removePreview: (List<Film>) -> Unit
+    account: Account, sync: io.github.lemur9.lemurtv.data.HistorySync, startHistory: Boolean, favorites: List<Film>, history: List<Film>,
+    navigate: (String) -> Unit, open: (Film) -> Unit
 ) {
-    val sync = account.sync
     var recent by rememberSaveable { mutableStateOf(startHistory) }
     val items = if (recent) history else favorites
-    val shelf = if (recent) sync?.history else sync?.favorites
+    val shelf = if (recent) sync.history else sync.favorites
     var editing by remember { mutableStateOf(false) }
     var checks by remember { mutableStateOf(emptySet<String>()) }
     var pending by remember { mutableStateOf(emptyList<Film>()) }
     var last by rememberSaveable { mutableStateOf<String?>(null) }
     val accountActions = remember { FocusRequester() }
     val manage = remember { FocusRequester() }
-    val canManage = !editing && items.isNotEmpty() && (sync != null || !recent)
+    val canManage = !editing && items.isNotEmpty()
     val header = remember { FocusRequester() }
     val tab = remember { FocusRequester() }
     val grid = rememberLazyGridState()
     val selected = remember(checks, items) { items.filter { it.id in checks } }
     val progress = remember(history) { history.associateBy { it.libraryKey() } }
     val card = remember { FocusRequester() }
-    val user = if (sync == null) "离线预览" else account.scope.substringAfter('|')
-    val status = listOfNotNull(sync?.favorites?.status, sync?.history?.status)
+    val user = account.scope.substringAfter('|')
+    val status = listOfNotNull(sync.favorites.status, sync.history.status)
     val state = when {
-        sync == null -> "仅本机"
         "同步失败" in status -> "同步失败"
         status.any { "待同步" in it } -> "待同步"
         "等待同步" in status || "同步中" in status -> "同步中"
@@ -53,7 +51,7 @@ internal fun Profile(
         last = null
     }
     BackHandler(editing) { done() }
-    LaunchedEffect(Unit) { sync?.refresh() }
+    LaunchedEffect(Unit) { sync.refresh() }
     LaunchedEffect(recent, editing) {
         val index = items.indexOfFirst { it.id == last }
         if (index >= 0 && !editing) {
@@ -90,7 +88,7 @@ internal fun Profile(
                     up = header
                     down = if (canManage) manage else tab
                 }
-                if (sync != null) Action("同步", actions.focusRequester(accountActions), compact = true, keycap = true) { sync.refresh() }
+                Action("同步", actions.focusRequester(accountActions), compact = true, keycap = true) { sync.refresh() }
             }
             Row(Modifier.fillMaxWidth().height(102.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!editing) {
@@ -98,12 +96,12 @@ internal fun Profile(
                         selected = !recent, compact = true) { last = null; recent = false }
                     Action("观看历史   ${history.size}", (if (recent) Modifier.focusRequester(tab) else Modifier).focusProperties {
                             up = header
-                            right = if (canManage) manage else if (sync != null) accountActions else FocusRequester.Cancel
+                            right = if (canManage) manage else accountActions
                         },
                         selected = recent, compact = true) { last = null; recent = true }
                     Spacer(Modifier.weight(1f))
                     if (canManage) {
-                        Action("批量管理", Modifier.focusRequester(manage).focusProperties { up = if (sync != null) accountActions else header }, compact = true) { last = null; editing = true }
+                        Action("批量管理", Modifier.focusRequester(manage).focusProperties { up = accountActions }, compact = true) { last = null; editing = true }
                     }
                 } else {
                     Action("完成", Modifier.focusRequester(tab), compact = true) { done() }
@@ -116,11 +114,11 @@ internal fun Profile(
                     if (selected.isNotEmpty()) Action(if (recent) "删除记录" else "取消收藏") { pending = selected }
                 }
             }
-            if (items.isEmpty() && shelf?.status == "同步失败") {
+            if (items.isEmpty() && shelf.status == "同步失败") {
                 LoadFailure("暂时无法获取云端数据") {
-                    Action("重新同步") { tab.requestFocus(); sync?.refresh() }
+                    Action("重新同步") { tab.requestFocus(); sync.refresh() }
                 }
-            } else if (items.isEmpty()) EmptyState(when (shelf?.status) {
+            } else if (items.isEmpty()) EmptyState(when (shelf.status) {
                 "同步中" -> "正在同步…"
                 else -> if (recent) "暂无观看记录" else "暂无收藏"
             })
@@ -162,14 +160,14 @@ internal fun Profile(
                     val action = if (recent) "删除观看记录" else "取消收藏"
                     Label("$action · ${pending.size} 部", 32, bold = true)
                     Label(pending.joinToString("、") { it.name }, 22, Muted)
-                    if (sync != null) Label("将同步移除这些作品在所有来源的" + if (recent) "记录" else "收藏", 21, Muted)
+                    Label("将同步移除这些作品在所有来源的" + if (recent) "记录" else "收藏", 21, Muted)
                     Row {
                         Action("取消", Modifier.focusRequester(cancel)) { pending = emptyList() }
                         Action(action) {
                             if (!accepted.value) {
                                 accepted.value = true
-                                if (recent && sync != null) sync.removeHistory(pending)
-                                else if (shelf != null) shelf.remove(pending) else removePreview(pending)
+                                if (recent) sync.removeHistory(pending)
+                                else shelf.remove(pending)
                                 pending = emptyList()
                                 done()
                             }

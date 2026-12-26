@@ -27,8 +27,7 @@ internal fun LemurApp(account: Account) {
                 if (catalog == null || account.busy) {
                     Login(account)
                 } else key(account.scope) {
-                    if (catalog.preview) WithPreviewArt { Browse(account, catalog) }
-                    else PosterProvider(account.searchService()?.api) { Browse(account, catalog) }
+                    PosterProvider(account.searchService()?.api) { Browse(account, catalog) }
                 }
             }
         }
@@ -37,28 +36,17 @@ internal fun LemurApp(account: Account) {
 
 @Composable
 private fun Browse(account: Account, catalog: Catalog) {
-    val prefs = LocalContext.current.getSharedPreferences(if (catalog.preview) "preview" else "library", 0)
-    val bucket = if (catalog.preview) "favorites" else account.scope
-    var favorites by remember {
-        val saved = prefs.getStringSet(bucket, emptySet()).orEmpty()
-        mutableStateOf(saved.map {
-            if (catalog.preview && !it.startsWith("preview:")) "preview:$it" else it
-        }.toSet())
-    }
+    val bucket = account.scope
     val scope = rememberCoroutineScope()
     val local = LocalContext.current.getSharedPreferences("browse-" + android.util.Base64.encodeToString(
         java.security.MessageDigest.getInstance("SHA-256").digest(bucket.toByteArray()), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE
     ), 0)
-    val search = remember { SearchState(account.searchService(), local, scope, account::sessionExpired) }
-    val sync = account.sync
-    val library = sync?.favorites?.films ?: catalog.all.filter { it.id in favorites }
+    val search = remember { SearchState(checkNotNull(account.searchService()), local, scope, account::sessionExpired) }
+    val sync = account.sync ?: return
+    val library = sync.favorites.films
     val savedKeys = remember(library) { library.map { it.libraryKey() }.toSet() }
-    fun saved(item: Film) = if (sync == null) item.id in favorites else item.libraryKey() in savedKeys
-    fun toggle(item: Film, source: Source? = null) {
-        if (sync != null) return sync.toggle(item, source)
-        favorites = if (item.id in favorites) favorites - item.id else favorites + item.id
-        prefs.edit().putStringSet(bucket, favorites).apply()
-    }
+    fun saved(item: Film) = item.libraryKey() in savedKeys
+    fun toggle(item: Film, source: Source? = null) = sync.toggle(item, source)
     var page by rememberSaveable { mutableStateOf("首页") }
     var returnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var film by remember { mutableStateOf<Film?>(null) }
@@ -77,16 +65,14 @@ private fun Browse(account: Account, catalog: Catalog) {
     }
     BackHandler(film != null || page != "首页", ::back)
     val owner = LocalContext.current as androidx.lifecycle.LifecycleOwner
-    DisposableEffect(owner, account.sync) {
-        val sync = account.sync
+    DisposableEffect(owner, sync) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) sync?.history?.request()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) sync.history.request()
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(film == null, account.sync, page) {
-        val sync = account.sync ?: return@LaunchedEffect
+    LaunchedEffect(film == null, sync, page) {
         if (film == null) {
             var cycle = 0
             while (true) {
@@ -98,7 +84,7 @@ private fun Browse(account: Account, catalog: Catalog) {
         }
     }
     val discovery = remember(page, search.service) {
-        if (page in io.github.lemur9.lemurtv.data.channels) search.service?.let {
+        if (page in io.github.lemur9.lemurtv.data.channels) search.service.let {
             DiscoveryState(page, it.api, account::sessionExpired)
         } else null
     }
@@ -108,16 +94,13 @@ private fun Browse(account: Account, catalog: Catalog) {
             it.id == target.id || (it.titleKey() == target.titleKey() &&
                 it.year().isNotEmpty() && it.year() == target.year())
         }
-        Detail(target, record, account.sync, search, local, saved(target), { toggle(target, it) },
+        Detail(target, record, sync, search, local, saved(target), { toggle(target, it) },
             account::sessionExpired)
     } else holder.SaveableStateProvider(page) {
         when (page) {
             "首页" -> Home(catalog, returnTab, { returnTab = null }, account::retry, ::saved, { toggle(it) }, { page = it }, { film = it })
-            "我的", "全部记录" -> Profile(account, page == "全部记录", library,
-                catalog.rows["继续观看"].orEmpty(), { page = it }, { film = it }) { removed ->
-                    favorites = favorites - removed.map { it.id }.toSet()
-                    prefs.edit().putStringSet(bucket, favorites).apply()
-                }
+            "我的", "全部记录" -> Profile(account, sync, page == "全部记录", library,
+                catalog.rows["继续观看"].orEmpty(), { page = it }, { film = it })
             "搜索" -> SearchPage(search, catalog, { film = it }) { tab ->
                 back()
                 if (tab != "首页") { returnTab = null; page = tab }

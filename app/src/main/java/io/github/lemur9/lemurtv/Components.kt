@@ -11,16 +11,10 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 internal val Night = Color(0xff090f15)
 internal val Mint = Color(0xff53efd3)
@@ -77,30 +71,9 @@ internal fun WatchedDot(modifier: Modifier, finished: Boolean) {
     }
 }
 
-// The six preview frames share one decoded bitmap. Draw only the selected cell.
 @Composable
 internal fun Artwork(film: Film, modifier: Modifier) {
-    if (film.poster != null) {
-        Poster(film.poster, modifier)
-        return
-    }
-    val images = LocalArt.current ?: return
-    val cover = if (film.tile < 0) images.hero else images.frames
-    if (film.tile < 0) {
-        Image(cover, null, modifier, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -.28f))
-        return
-    }
-    Canvas(modifier) {
-        val w = cover.width / 2
-        val h = cover.height / 3
-        val scale = max(size.width / w, size.height / h)
-        val sw = (size.width / scale).roundToInt()
-        val sh = (size.height / scale).roundToInt()
-        drawImage(
-            cover, IntOffset(film.tile % 2 * w + (w - sw) / 2, film.tile / 2 * h + (h - sh) / 2),
-            IntSize(sw, sh), IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt())
-        )
-    }
+    film.poster?.let { Poster(it, modifier) }
 }
 
 @Composable
@@ -153,29 +126,6 @@ internal fun EmptyState(message: String) {
     Box(Modifier.fillMaxWidth().height(260.dp).background(Color(0xff121d26), RoundedCornerShape(20.dp)),
         contentAlignment = Alignment.Center) {
         Label(message, 26, Muted)
-    }
-}
-
-private data class PreviewArt(val hero: ImageBitmap, val frames: ImageBitmap)
-private val LocalArt = staticCompositionLocalOf<PreviewArt?> { null }
-
-@Composable
-internal fun WithPreviewArt(content: @Composable () -> Unit) {
-    val resources = LocalContext.current.resources
-    val art by produceState<PreviewArt?>(null, resources) {
-        value = withContext(Dispatchers.IO) {
-            fun load(id: Int) = android.graphics.BitmapFactory.decodeResource(resources, id).asImageBitmap()
-            PreviewArt(load(R.drawable.hero), load(R.drawable.stills))
-        }
-    }
-    if (art == null) {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            Image(androidx.compose.ui.res.painterResource(R.drawable.lemur), null, Modifier.width(160.dp))
-            Label("LemurTV", 50, Mint, true)
-        }
-    } else {
-        CompositionLocalProvider(LocalArt provides art, content = content)
     }
 }
 

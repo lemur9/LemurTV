@@ -6,8 +6,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.io.IOException
+import java.net.IDN
 import javax.net.ssl.SSLException
+
+private fun loginAddress(input: String): String {
+    val value = input.trim()
+    if (value.isEmpty()) throw ApiFailure("请输入服务域名或 HTTPS 地址")
+    if (value.contains("://")) return value
+    val host = runCatching { IDN.toASCII(value, IDN.USE_STD3_ASCII_RULES) }.getOrNull()
+    if (host == null || host.length > 253 || '.' !in host || host.substringAfterLast('.').firstOrNull()?.isLetter() != true) {
+        throw ApiFailure("请输入域名，或填写完整的 HTTPS 地址")
+    }
+    return "https://$host"
+}
 
 internal class Account(app: Application) : AndroidViewModel(app) {
     private val cache = HomeCache(app)
@@ -26,7 +39,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         private set
     var address by mutableStateOf(store.server)
     val connected get() = api != null
-    var scope by mutableStateOf("preview")
+    var scope by mutableStateOf("")
         private set
 
     init {
@@ -70,7 +83,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(username: String, password: String, scan: Boolean) = runTask {
-        val client = MoonApi(address, store)
+        val client = MoonApi(loginAddress(address), store)
         if (scan) client.scan { qr = it } else client.login(username, password)
         qr = ""
         api = client
@@ -78,10 +91,20 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         load()
     }
 
+    suspend fun phoneLogin(server: String): String {
+        require(!busy && !connected && server.length in 1..2048)
+        address = server
+        connect("", "", true)
+        snapshotFlow { qr.isNotEmpty() || !busy }.first { it }
+        if (qr.isEmpty()) throw ApiFailure(error.ifBlank { "请重新扫码" })
+        return qr
+    }
+
     private suspend fun load() {
         val client = api ?: return
         val started = android.os.SystemClock.elapsedRealtime()
         val session = withContext(Dispatchers.IO) { store.read() } ?: throw Expired()
+        withContext(Dispatchers.IO) { Services.migrateRoutes(client.server) }
         scope = "${client.server}|${session.account}"
         val owner = scope
         if (sync == null) {
@@ -130,11 +153,6 @@ internal class Account(app: Application) : AndroidViewModel(app) {
     }
 
     fun retry() = runTask { load() }
-
-    fun preview() {
-        scope = "preview"
-        catalog = samples
-    }
 
     fun cancelScan() { task?.cancel(); busy = false; qr = "" }
 

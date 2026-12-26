@@ -21,7 +21,7 @@ internal class HomeCache(context: Context) {
             val list = rows.getJSONArray(name)
             List(list.length()) { i ->
                 val f = list.getJSONObject(i)
-                Film(0, f.getString("name"), f.optString("rating"), f.optString("info"), f.optString("intro"),
+                Film(f.getString("name"), f.optString("rating"), f.optString("info"), f.optString("intro"),
                     id = f.getString("id"), poster = f.optString("poster"))
             }
         }

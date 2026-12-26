@@ -31,13 +31,13 @@ internal class WebRemote(private val activity:MainActivity) {
         message=""
     }
 
-    fun start(address:String, search:Boolean = false) {
+    fun start(address:String, search:Boolean = false, login: (suspend (String) -> String)? = null) {
         stop()
         searchOnly=search
         message="正在启动…"
         job=activity.lifecycleScope.launch {
             try {
-                withTimeout(30*60*1000L) {
+                withTimeout(if (login == null) 30*60*1000L else 5*60*1000L) {
                     withContext(Dispatchers.IO) {
                         val session=RemoteSession()
                         val page=activity.assets.open("phone.html").bufferedReader().use { it.readText() }
@@ -77,7 +77,15 @@ internal class WebRemote(private val activity:MainActivity) {
                                             java.io.DataInputStream(reader).readFully(bytes)
                                             val input = try { session.read(bytes) } catch (_:Exception) { return@use }
                                             ensureActive()
-                                            val result = try { handle(input) }
+                                            val result = try {
+                                                if (login == null) handle(input)
+                                                else withContext(Dispatchers.Main) {
+                                                    require(activity.hasWindowFocus() && input.optString("op") == "login")
+                                                    val url = login(input.getString("address"))
+                                                    JSONObject().put("url", url)
+                                                }
+                                            }
+                                            catch (e: io.github.lemur9.lemurtv.data.ApiFailure) { JSONObject().put("error", e.reason) }
                                             catch (e:CancellationException) { throw e }
                                             catch (_:IllegalArgumentException) { JSONObject().put("error","请检查填写的地址或数值") }
                                             catch (_:Exception) { JSONObject().put("error","操作失败，请重试") }
@@ -96,7 +104,7 @@ internal class WebRemote(private val activity:MainActivity) {
                         }
                     }
                 }
-            } catch (_: TimeoutCancellationException) { link=""; message="遥控已到期" }
+            } catch (_: TimeoutCancellationException) { link=""; message=if (login == null) "遥控已到期" else "二维码已过期，请返回重试" }
             catch (e:CancellationException) { throw e }
             catch (_:Exception) { link=""; message="无法启动遥控，请检查局域网" }
         }

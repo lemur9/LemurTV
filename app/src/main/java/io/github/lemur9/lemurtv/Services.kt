@@ -18,6 +18,32 @@ internal object Services {
         config = vault.read()?.let { JSONObject(it.cookie) } ?: JSONObject()
     }
     operator fun get(key: String) = config.optString(key, "")
+    // Convert legacy modes once. Keep every saved URL and credential in its original slot.
+    @Synchronized fun migrateRoutes(server: String) {
+        if (config.has("scheduleMode")) return
+        fun route(key: String) = if (get(key).trimEnd('/').let { it.isEmpty() || it == server })
+            FOLLOW_SITE else CUSTOM_SITE
+        val values = mutableMapOf<String,String>()
+        if (get("dataRoute") in listOf("", "兼容接口")) values["dataRoute"] = route("douban")
+        if (get("danMode") == "兼容接口") {
+            values["danMode"] = route("dan")
+            if (get("dan").isNotBlank()) values["danSite"] = get("dan")
+        } else if (get("dan").isBlank()) values["danMode"] = FOLLOW_SITE
+        else if (get("danMode").isBlank()) values["danMode"] = "独立接口"
+        values["scheduleMode"] = if (get("schedule").isBlank() && get("bgm").isNotBlank())
+            "Bangumi 直连" else route("schedule")
+        update(values)
+    }
+
+    fun station(mode: String, address: String, server: String) = when (get(mode)) {
+        FOLLOW_SITE -> server
+        CUSTOM_SITE -> get(address)
+        else -> ""
+    }
+
+    fun comments(server: String) = if (get("danMode") == "独立接口") get("dan")
+        else station("danMode", "danSite", server)
+
     val artwork = android.util.LruCache<String,String>(80)
     fun update(key: String, value: String) = update(mapOf(key to value))
     @Synchronized fun update(values: Map<String,String>) {
@@ -26,7 +52,7 @@ internal object Services {
         vault.save(Session("services",data.toString(),""))
         config = data
         if (values.keys.any { it in setOf("tmdb","tmdbImage","key","bgm","bgmRoute","bgmImage","bgmCdn") }) artwork.evictAll()
-        if (values.keys.any { it in setOf("dan","danMode","token") }) io.github.lemur9.lemurtv.player.commentCache.evictAll()
+        if (values.keys.any { it in setOf("dan","danSite","danMode","token") }) io.github.lemur9.lemurtv.player.commentCache.evictAll()
     }
     suspend fun fetch(root: String, path: String, args: Map<String,String>, token: String = "") =
         withContext(Dispatchers.IO) {

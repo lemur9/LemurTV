@@ -1,6 +1,8 @@
 package io.github.lemur9.lemurtv
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -76,13 +78,36 @@ internal fun ScanCode(url: String) {
 }
 
 @Composable
+private fun RowScope.LoginButton(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val color by androidx.compose.animation.animateColorAsState(
+        if (focused) Mint else Color(0xff1d303b), androidx.compose.animation.core.tween(110), label = "loginFocus")
+    Box(modifier.weight(1f).height(76.dp).onFocusChanged { focused = it.isFocused }
+        .clip(RoundedCornerShape(14.dp)).background(color)
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = click),
+        contentAlignment = Alignment.Center) {
+        Label(label, 26, if (focused) Night else Color.White, bold = true)
+    }
+}
+
+@Composable
 internal fun Login(account: Account) {
     val user = rememberTextFieldState()
     val address = rememberTextFieldState(account.address)
     val password = remember { TextFieldState() }
     val initial = remember { FocusRequester() }
+    val remote = (androidx.activity.compose.LocalActivity.current as MainActivity).remote
+    var pairing by remember { mutableStateOf(false) }
+    fun cancel() {
+        pairing = false
+        remote.stop()
+        account.cancelScan()
+    }
+    if (pairing) DisposableEffect(remote) {
+        onDispose { remote.stop() }
+    }
     val submit = remember { FocusRequester() }
-    BackHandler(account.busy && account.qr.isNotEmpty()) { account.cancelScan() }
+    BackHandler(pairing || account.qr.isNotEmpty()) { cancel() }
     Row(Modifier.fillMaxSize().padding(horizontal = 100.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Image(painterResource(R.drawable.lemur), null, Modifier.width(192.dp))
@@ -92,6 +117,23 @@ internal fun Login(account: Account) {
         }
         Column(Modifier.width(760.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             when {
+                pairing && !account.connected -> {
+                    when {
+                        account.qr.isNotEmpty() -> {
+                            Label("请在手机上确认登录", 36, bold = true)
+                            Label(account.address, 23, Mint)
+                        }
+                        account.busy -> Label("正在连接服务…", 30, Mint)
+                        remote.link.isNotBlank() -> {
+                            Label("手机扫码登录", 40, bold = true)
+                            ScanCode(remote.link.replace("/#", "/#login."))
+                            Label("手机与电视连接同一局域网，在手机上填写服务地址", 22, Muted)
+                            if (account.error.isNotBlank()) FailureNotice(account.error)
+                        }
+                        else -> Label(remote.message.ifBlank { "请检查局域网连接后重试" }, 24, Muted)
+                    }
+                    Action("取消扫码", Modifier.focusRequester(initial)) { cancel() }
+                }
                 account.qr.isNotEmpty() -> {
                     Label("用手机扫码并在站点确认登录", 32, bold = true)
                     ScanCode(account.qr)
@@ -107,29 +149,30 @@ internal fun Login(account: Account) {
                 }
                 else -> {
                     Label("登录", 48, bold = true)
-                    Field("服务地址  https://", address, KeyboardType.Uri, Modifier.focusRequester(initial))
+                    Field("服务域名或 HTTPS 地址", address, KeyboardType.Uri, Modifier.focusRequester(initial))
                     Field("用户名", user, KeyboardType.Text)
                     Field("密码", password, KeyboardType.Password, Modifier.focusProperties { down = submit })
                     if (account.error.isNotEmpty()) FailureNotice(account.error)
-                    Row {
-                        Action("登录", Modifier.focusRequester(submit)) {
+                    Row(Modifier.width(700.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        LoginButton("登录", Modifier.focusRequester(submit)) {
                             account.address = address.text.toString()
                             account.connect(user.text.toString(), password.text.toString(), false)
                             password.clearText()
                         }
-                        Action("扫码登录") {
+                        LoginButton("扫码登录") {
                             password.clearText()
                             account.address = address.text.toString()
-                            account.connect("", "", true)
+                            if (account.address.isBlank()) {
+                                pairing = true
+                                lanAddress()?.let { remote.start(it, login = account::phoneLogin) }
+                            } else account.connect("", "", true)
                         }
-                        Action("离线预览", compact = true) { account.preview() }
                     }
-                    Label("支持 MoonTVPlus 兼容接口", 21, Muted)
                 }
             }
         }
     }
-    LaunchedEffect(account.busy, account.qr) {
-        if (!account.busy || account.qr.isNotEmpty()) initial.requestFocus()
+    LaunchedEffect(account.busy, account.qr, pairing) {
+        if (!account.busy || account.qr.isNotEmpty() || (pairing && !account.connected)) initial.requestFocus()
     }
 }

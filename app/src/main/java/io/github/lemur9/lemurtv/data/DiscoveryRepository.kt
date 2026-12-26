@@ -18,8 +18,8 @@ internal class DiscoveryRepository(private val api: MoonApi) {
     private var calendar: Map<Int,List<Film>>? = null
     private val direct get() = if (Services["dataRoute"] == "原生接口") Services["direct"] else ""
     private suspend fun station(path: String, args: Map<String,String>): JSONObject {
-        val root = Services["douban"]
-        if (root.isBlank() || Services["dataRoute"] != "兼容接口") throw ApiFailure("请先设置片单地址")
+        val root = Services.station("dataRoute", "douban", api.server)
+        if (root.isBlank()) throw ApiFailure("请先设置片单地址")
         return if (root == api.server) api.get("douban/$path",args)
             else Services.fetch(root,"api/douban/$path",args)
     }
@@ -69,15 +69,15 @@ internal class DiscoveryRepository(private val api: MoonApi) {
                 .ifBlank { row.str("cover") }
             val score = row.str("rate").ifBlank { row.optJSONObject("rating")?.str("value").orEmpty() }
             val info = listOf(row.str("year"),label).filter { it.isNotBlank() }.joinToString("    ·    ")
-            Film(0,title,score,info,row.str("card_subtitle").ifBlank { "$label    ·    豆瓣推荐" },
+            Film(title,score,info,row.str("card_subtitle").ifBlank { "$label    ·    豆瓣推荐" },
                 id="douban:$id",poster=images.cover(poster))
         }
         return DiscoveryPage(films.distinctBy { it.id },rows.length())
     }
 
     private suspend fun week(): Map<Int,List<Film>> {
-        val root = Services["bgm"]
-        val schedule = Services["schedule"]
+        val root = if (Services["scheduleMode"] == "Bangumi 直连") Services["bgm"] else ""
+        val schedule = Services.station("scheduleMode", "schedule", api.server)
         suspend fun scheduleAt(path: String) = if (schedule == api.server) api.get(path)
             else Services.fetch(schedule, "api/$path", emptyMap())
         val sources = buildList<suspend () -> JSONObject> {
@@ -131,7 +131,7 @@ internal class DiscoveryRepository(private val api: MoonApi) {
             }
             val rating = item.optJSONObject("rating")?.str("score") ?: item.str("rating")
             val date = item.str("air_date").take(4)
-            Film(0,name,rating,"$date    ·    动漫",item.str("summary").ifBlank { item.str("name") },
+            Film(name,rating,"$date    ·    动漫",item.str("summary").ifBlank { item.str("name") },
                 id="bgm:$id",poster=Services.picture(url,api.server,true),resultHint=time)
         }
     }

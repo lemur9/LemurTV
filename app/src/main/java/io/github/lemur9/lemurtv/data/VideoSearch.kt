@@ -82,7 +82,7 @@ internal class VideoSearch(val api: MoonApi) {
             .toString().trim().replace(Regex("\\s+"), " ")
         val info = listOf(text("year"), type.ifBlank { kind })
             .filter(String::isNotBlank).joinToString("    ·    ")
-        val film = Film(0, title, "", info, description, id = "record:$key", poster = images.cover(text("poster")))
+        val film = Film(title, "", info, description, id = "record:$key", poster = images.cover(text("poster")))
         return Source(key, text("source_name").ifBlank { source }, film, episodes, urls, description,
             item.optInt("weight"), text("douban_id").takeUnless { it == "0" }.orEmpty(), kind)
     }

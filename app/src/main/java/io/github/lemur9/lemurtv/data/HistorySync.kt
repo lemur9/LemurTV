@@ -51,7 +51,7 @@ internal class HistorySync(
         val year = row.optString("year").takeIf { it != "null" }.orEmpty()
         val name = row.optString("title").withoutYear(year).ifBlank { return@mapNotNull null }
         val info = listOf(year, row.optString("source_name")).filter { it.isNotBlank() }.joinToString("    ·    ")
-        Film(0, name, row.optString("rate"), info, "", id = "favorite:$key",
+        Film(name, row.optString("rate"), info, "", id = "favorite:$key",
             poster = home.cover(row.optString("cover")),
             searchTitle = row.optString("search_title").takeUnless { it == "null" || it.isBlank() } ?: name,
             savedAt = row.optLong("save_time"))

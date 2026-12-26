@@ -59,7 +59,7 @@ internal fun PlayerScreen(
         }
     }
     val ranges=rememberRanges(p,api?.server.orEmpty())
-    val track=remember(api,p.source.key,p.episode) { api?.takeIf { Services["dan"].isNotBlank() }?.let { CommentTrack(it,p.source,p.episode,prefs) } }
+    val track=remember(api,p.source.key,p.episode) { api?.takeIf { Services.comments(it.server).isNotBlank() }?.let { CommentTrack(it,p.source,p.episode,prefs) } }
     var picking by remember(track) { mutableStateOf(false) }
     fun enable(value:Boolean) {
         show=value
