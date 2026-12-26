@@ -69,12 +69,13 @@ internal class Playback(
             val now = android.os.SystemClock.elapsedRealtime()
             if ((pausedSeekAt != 0L && now >= pausedSeekAt) || (playing && now - lastWrite >= 15000)) save()
         }
-        (engine as? Media3Engine)?.checkAds(rendered && playing && !loading && error.isEmpty() && preview.target == null,
-            ((buffered - position) / speed.toDouble()).toLong())
-        (engine as? Media3Engine)?.nextEpisode?.update(source.urls.getOrNull(episode),
-            next && playing && !loading && error.isEmpty() && preview.target == null && duration > 0 &&
+        val media = engine as? Media3Engine
+        val ahead = ((buffered - position) / speed.toDouble()).toLong()
+        media?.checkAds(rendered && playing && !loading && error.isEmpty() && preview.target == null, ahead)
+        media?.nextEpisode?.update(source.urls.getOrNull(episode),
+            (buffered >= duration - 500 || media.backgroundAllowed(ahead)) && next && playing && !loading && error.isEmpty() && preview.target == null && duration > 0 &&
             (outroStart.takeIf { it in 1..duration } ?: duration) - position in 2000L..(duration / 6).coerceIn(30000L, 120000L) && position > 0 && io.github.lemur9.lemurtv.Services["prefetch"] != "关闭",
-            ((buffered - position) / speed.toDouble()).toLong(), buffered >= duration - 500,
+            ahead, buffered >= duration - 500,
             progress.resume(episode + 1))
         if (playing && panel.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastInput > 4200) {
             visible = false

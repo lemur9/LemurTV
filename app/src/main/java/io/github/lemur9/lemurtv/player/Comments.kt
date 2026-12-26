@@ -94,6 +94,8 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             }
         }
     }
+    private fun ApiFailure.canRematch() = status in listOf(404, 410, 500)
+
     suspend fun load(automatic:Boolean,manual:Long):List<Line> {
         if (manual>0) return lines(manual)
         if (!automatic) return emptyList()
@@ -103,7 +105,8 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             val cached = try {
                 lines(matchedId)
             } catch (e: ApiFailure) {
-                if (e.status != 404) throw e
+                if (!e.canRematch()) throw e
+                android.util.Log.i("LemurPlayback", "refresh expired comment match")
                 emptyList()
             }
             if (cached.isNotEmpty()) {
@@ -129,22 +132,37 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
                     (if (platform.isNotBlank() && source.name.contains(platform,true)) 1 else 0)
             }
         val episodeNumber = Regex("""(?:第\s*|^|EP)(\d+)(?:\D|$)""", RegexOption.IGNORE_CASE)
+        var failure: ApiFailure? = null
+        val attempted = mutableSetOf<Long>()
         for (show in candidates.take(4)) {
             val id = show.optLong("animeId")
             if (id <= 0) continue
-            val episodes = episodes(id)
+            val episodes = try {
+                episodes(id)
+            } catch (e: ApiFailure) {
+                if (!e.canRematch()) throw e
+                failure = e
+                continue
+            }
             val entry = episodes.firstOrNull {
                 episodeNumber.find(it.optString("episodeTitle"))?.groupValues?.get(1)?.toIntOrNull()==number
             } ?: episodes.singleOrNull()?.takeIf { number==1 && source.episodes.size==1 } ?: continue
             val eid = entry.optLong("episodeId")
-            if (eid<=0) continue
-            val result=lines(eid)
+            if (eid <= 0 || !attempted.add(eid)) continue
+            val result = try {
+                lines(eid)
+            } catch (e: ApiFailure) {
+                if (!e.canRematch()) throw e
+                failure = e
+                continue
+            }
             if (result.isNotEmpty()) {
                 prefs.edit().putLong(autoKey, eid)
                     .putLong(autoTime, System.currentTimeMillis()).apply()
                 return result
             }
         }
+        failure?.let { throw it }
         return emptyList()
     }
     private suspend fun lines(eid:Long):List<Line> {
@@ -158,6 +176,17 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             if (text.isBlank() || !time.isFinite() || time < 0) null else Line((time*1000).toLong(),text,0)
         }.sortedBy { it.ms }.also { commentCache.put(tag,it) }
     }
+}
+
+// A seek may land on a timestamp shared by several lanes.
+private fun List<Line>.firstVisible(start: Long): Int {
+    var lo = 0
+    var hi = size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (this[mid].ms < start) lo = mid + 1 else hi = mid
+    }
+    return lo
 }
 
 private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
@@ -268,9 +297,8 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         var cadence = 0.0
         while (isActive) {
             val cursor = estimate.toLong() - offset
-            val idx = lines.binarySearchBy(cursor) { it.ms }
-            val upcoming = if (idx < 0) -idx - 1 else idx
-            if (idx < 0 && (upcoming == 0 || lines[upcoming - 1].ms + travel < cursor)) {
+            val upcoming = lines.firstVisible(cursor)
+            if (upcoming == 0 || lines[upcoming - 1].ms + travel < cursor) {
                 val gap = lines.getOrNull(upcoming)?.ms?.minus(cursor) ?: Long.MAX_VALUE
                 if (gap > 240) {
                     delay(minOf(350L, ((gap - 120) / p.speed).toLong()))
@@ -311,8 +339,12 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         }
     }
     // Rasterize text and shadows once off the render path. Keep only a short window in memory.
-    val glyphs = remember(lines, font, scale, alpha) {
-        object : android.util.LruCache<String, Bitmap>(6 * 1024 * 1024) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val budget = remember(context) {
+        if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) 3 else 6
+    }
+    val glyphs = remember(lines, font, scale, alpha, budget) {
+        object : android.util.LruCache<String, Bitmap>(budget * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
         }
     }
@@ -326,14 +358,17 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         }
         val metrics = brush.fontMetrics
         val bitmapHeight = (metrics.bottom - metrics.top).toInt() + 14
+        var preparedUntil = Long.MIN_VALUE
+        var lastSecond = Long.MIN_VALUE
         snapshotFlow { bucket }.collectLatest { second ->
             withContext(Dispatchers.Default) {
-                val from = second * 1000 - travel
-                val begin = lines.binarySearchBy(from) { it.ms }
-                for (i in (if (begin < 0) -begin-1 else begin) until lines.size) {
+                // Avoid touching every visible bitmap again at each second boundary.
+                val from = if (second == lastSecond + 1) preparedUntil else second * 1000 - travel
+                val until = second * 1000 + 3200
+                for (i in lines.firstVisible(from) until lines.size) {
                     ensureActive()
                     val line = lines[i]
-                    if (line.ms > second * 1000 + 3200) break
+                    if (line.ms >= until) break
                     if (glyphs.get(line.text) != null || line.pixels !in 1f..2048f) continue
                     val bitmap = Bitmap.createBitmap(line.pixels.toInt() + 14,
                         bitmapHeight, Bitmap.Config.ARGB_8888)
@@ -341,6 +376,8 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                     bitmap.prepareToDraw()
                     glyphs.put(line.text, bitmap)
                 }
+                lastSecond = second
+                preparedUntil = until
             }
         }
     }
@@ -351,9 +388,9 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         paint.textSize = font*density
         paint.color = android.graphics.Color.WHITE
         paint.alpha = alpha
-        val begin = lines.binarySearchBy(now.toLong()-travel) { it.ms }
+        val begin = lines.firstVisible(now.toLong() - travel)
         val canvas = drawContext.canvas.nativeCanvas
-        for (i in (if (begin<0) -begin-1 else begin) until lines.size) {
+        for (i in begin until lines.size) {
             val line = lines[i]
             if (line.ms > now) break
             val x = size.width - (size.width+line.pixels)*((now-line.ms)/travel).toFloat()

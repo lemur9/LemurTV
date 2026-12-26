@@ -3,6 +3,11 @@ package io.github.lemur9.lemurtv.player
 import android.content.Context
 import io.github.lemur9.lemurtv.Services
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import android.view.View
@@ -53,11 +58,21 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     var filterSource = false
     private var resume = 0L
     override fun original(ms: Long) = ads?.times?.original(ms) ?: ms
+    private var recoveringUntil = 0L
+    private var stalledAt = 0L
+    private var stableSince = 0L
+    fun backgroundAllowed(ahead: Long) =
+        ahead >= 15000 || SystemClock.elapsedRealtime() >= recoveringUntil
+
     fun checkAds(active: Boolean, ahead: Long) {
-        rewind.update(active && !seeking, ahead, currentPosition, player.currentMediaItem?.mediaId, player.currentManifest)
+        // Grant another same-source attempt only after sustained playback.
+        if (retriedNetwork && active && stableSince != 0L &&
+            SystemClock.elapsedRealtime() - stableSince >= 60000L) retriedNetwork = false
+        val allowWork = backgroundAllowed(ahead)
+        rewind.update(active && !seeking && allowWork, ahead, currentPosition, player.currentMediaItem?.mediaId, player.currentManifest)
         val filter = ads ?: return
         if (!active || seeking) { filter.pause(); return }
-        filter.tick(currentPosition, ahead)
+        if (allowWork) filter.tick(currentPosition, ahead) else filter.pause()
         adAudio.watch(filter.nextAd(currentPosition))
     }
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -103,10 +118,39 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
             }
             val forward = if (low) minOf(ahead, 30) else ahead
             val back = if (low) minOf(behind, 15) else behind
-            setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(minOf(forward, if (forward <= 15) 5 else 15)*1000, forward*1000, 750, 2500)
+            val minimum = minOf(forward, if (forward <= 15) 5 else 15) * 1000
+            // Only starvation during playback needs a larger safety margin.
+            val recovery = minOf(6000, minimum, forward * 500)
+            val buffers = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(minimum, forward * 1000, 750, recovery)
                 .setBackBuffer(back*1000, back > 0)
-                .build())
+                .build()
+            setLoadControl(object : LoadControl {
+                // Kotlin delegation does not forward Java default interface methods.
+                override fun onPrepared(playerId: PlayerId) = buffers.onPrepared(playerId)
+                override fun onStopped(playerId: PlayerId) = buffers.onStopped(playerId)
+                override fun onReleased(playerId: PlayerId) = buffers.onReleased(playerId)
+                override fun getAllocator(playerId: PlayerId) = buffers.getAllocator(playerId)
+                override fun getBackBufferDurationUs(playerId: PlayerId) = buffers.getBackBufferDurationUs(playerId)
+                override fun retainBackBufferFromKeyframe(playerId: PlayerId) =
+                    buffers.retainBackBufferFromKeyframe(playerId)
+                override fun onTracksSelected(parameters: LoadControl.Parameters, trackGroups: TrackGroupArray,
+                    trackSelections: Array<out ExoTrackSelection?>) =
+                    buffers.onTracksSelected(parameters, trackGroups, trackSelections)
+                override fun shouldContinueLoading(parameters: LoadControl.Parameters) =
+                    buffers.shouldContinueLoading(parameters)
+                override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline,
+                    mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long) =
+                    buffers.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+
+                override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+                    if (buffers.shouldStartPlayback(parameters)) return true
+                    if (!parameters.rebuffering || parameters.lastRebufferRealtimeMs < 0) return false
+                    // Don't turn a slow transfer into a long wait for the extra safety margin.
+                    return SystemClock.elapsedRealtime() - parameters.lastRebufferRealtimeMs >= 8000L &&
+                        parameters.bufferedDurationUs >= 2_500_000L * parameters.playbackSpeed
+                }
+            })
         }
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
@@ -143,7 +187,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
 
     private var originalUrl = ""
     private var startup = 0L
-    private var retriedGateway = false
+    private var retriedNetwork = false
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
         started = SystemClock.elapsedRealtime()
         originalUrl = url.toString()
@@ -156,8 +200,11 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         val item = MediaItem.Builder().setMediaId(token ?: cache.mediaId(target)).setUri(target.toString()).apply {
             if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
-        retriedGateway = false
+        retriedNetwork = false
         stalls = 0
+        recoveringUntil = 0L
+        stalledAt = 0L
+        stableSince = 0L
         rendered = false
         seeking = false
         adAudio.reset()
@@ -184,15 +231,30 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         events.firstFrame()
     }
     override fun onPlaybackStateChanged(state: Int) {
-        if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady) {
+        if (state == Player.STATE_BUFFERING) {
+            ads?.pause()
+            rewind.stop()
+            nextEpisode.suspendWork()
+        }
+        if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady && stalledAt == 0L) {
             stalls++
+            stalledAt = SystemClock.elapsedRealtime()
             PlaybackCosts.record(originalUrl, startup, stalls)
+        }
+        if (state == Player.STATE_READY && stalledAt != 0L) {
+            val now = SystemClock.elapsedRealtime()
+            recoveringUntil = now + 20000L
+            Log.i("LemurCache", "stall=$stalls waitMs=${now-stalledAt} aheadMs=${player.totalBufferedDuration}")
+            stalledAt = 0L
         }
         if (state == Player.STATE_READY && seeking) seekReady()
         events.buffering(state == Player.STATE_BUFFERING)
         if (state == Player.STATE_ENDED) events.finished()
     }
-    override fun onIsPlayingChanged(isPlaying: Boolean) = events.playingChanged(isPlaying)
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        stableSince = if (isPlaying) SystemClock.elapsedRealtime() else 0L
+        events.playingChanged(isPlaying)
+    }
     override fun onPlayerError(error: PlaybackException) {
         adAudio.reset()
         ads?.pause()
@@ -202,9 +264,15 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         val http = generateSequence<Throwable>(error) { it.cause }
             .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()?.responseCode
-        if (!retriedGateway && http in listOf(502,503,504) && player.currentMediaItem != null) {
-            retriedGateway = true
-            Log.i("LemurPlayback","gateway=$http retry same source")
+        val transient = http in listOf(408, 500, 502, 503, 504) ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        val trustFailure = generateSequence<Throwable>(error) { it.cause }.any {
+            it is java.security.cert.CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException
+        }
+        if (!retriedNetwork && transient && !trustFailure && player.currentMediaItem != null) {
+            retriedNetwork = true
+            Log.i("LemurPlayback","network=${http ?: error.errorCode} retry same source")
             events.buffering(true)
             player.prepare()
             return
@@ -220,6 +288,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         player.pause()
     }
     override fun seekTo(ms: Long) {
+        stalledAt = 0L
         ads?.pause()
         rewind.stop()
         nextEpisode.suspendWork()

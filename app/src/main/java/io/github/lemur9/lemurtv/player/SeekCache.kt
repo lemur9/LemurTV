@@ -50,6 +50,15 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
     AnalyticsListener, CacheDataSource.EventListener {
     companion object {
         fun prepare(context: Context) = MediaStore.warm(context)
+
+        suspend fun storage(context: Context, clear: Boolean = false): Long = withContext(MediaStore.io) {
+            val cache = MediaStore.open(context.applicationContext)
+            if (clear) {
+                cache.keys.toList().forEach { cache.removeResource(it) }
+                VodManifest.clear()
+            }
+            cache.cacheSpace
+        }
     }
 
     @Volatile private var disk: SimpleCache? = null

@@ -9,6 +9,15 @@ import androidx.tv.material3.MaterialTheme
 class MainActivity : ComponentActivity() {
     internal val updates by viewModels<AppUpdates>()
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            io.github.lemur9.lemurtv.player.commentCache.evictAll()
+            io.github.lemur9.lemurtv.player.VodManifest.clear()
+            Services.artwork.evictAll()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         updates.startup()

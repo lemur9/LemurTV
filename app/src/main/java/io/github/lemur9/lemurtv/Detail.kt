@@ -107,13 +107,17 @@ internal fun Detail(
     }
     val failed = !current.loading && choices.isEmpty() && (current.failures > 0 || current.error.isNotBlank())
     val sourceMessage = when {
+        current.loading && current.total <= 0 -> "正在查找来源…"
         current.loading -> "查找中  ${current.done}/${current.total}"
         preferredKey != null && selected == null && choices.isNotEmpty() -> "原线路暂不可用，请手动选择"
-        failed -> ""
+        failed -> "暂时无法获取播放来源"
         current.error.isNotEmpty() -> current.error
-        choices.isEmpty() && current.failures > 0 -> "部分来源请求失败"
         choices.isEmpty() -> "暂无匹配来源"
         else -> "共 ${choices.size} 个来源"
+    }
+    fun reloadSources() {
+        result = Results()
+        retry++
     }
     fun play(index: Int) {
         val target = selected ?: return
@@ -174,7 +178,7 @@ internal fun Detail(
                     else -> "▶  播放第 $chosen 集"
                 }
                 Action(playLabel, Modifier.focusRequester(first).focusProperties { down = sourceButton }) {
-                    if (failed) { result = Results(); retry++ } else if (count == 0) panel = "播放来源" else play(chosen)
+                    if (failed) reloadSources() else if (count == 0) panel = "播放来源" else play(chosen)
                 }
                 Action(if (saved) "★  已收藏" else "☆  收藏", Modifier.focusProperties { down = sourceButton }, onClick = { toggle(selected) })
                 Action(if (info == null) "全片简介" else "影片资料", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
@@ -206,14 +210,14 @@ internal fun Detail(
                     Label(speed, 20, if (speed.endsWith("ms") || speed == "已播放") Mint else Muted)
                 }
                 Spacer(Modifier.width(24.dp))
-                Label(sourceMessage, 20, Muted, modifier = Modifier.weight(1f))
+                if (!failed) Label(sourceMessage, 20, Muted, modifier = Modifier.weight(1f))
                 entries.singleOrNull()?.takeIf { it.isNotBlank() && it !in listOf("1", "第 1 集", "第1集") }?.let {
                     Label(it, 20, Muted, modifier = Modifier.widthIn(max = 340.dp)
                         .background(Color.White.copy(.07f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
                         .padding(horizontal = 16.dp, vertical = 6.dp))
                 }
             }
-            if (failed) FailureNotice("暂时无法获取播放来源")
+            if (failed) FailureNotice(sourceMessage)
             if (count > 1) {
                 val position = if (reverse) count - chosen else chosen - 1
                 val page = (if (offset < 0) position / 24 else offset).coerceAtMost((count - 1) / 24)
@@ -283,7 +287,8 @@ internal fun Detail(
             }
         }
         if (panel == "播放来源") {
-            SourcePanel(choices, selected?.key, episode, timing, ::closePanel, current.loading, sourceMessage) { source ->
+            SourcePanel(choices, selected?.key, episode, timing, ::closePanel, current.loading,
+                sourceMessage, retry = ::reloadSources) { source ->
                 manual = source.key
                 direct = source
                 episode = episode.coerceIn(1,source.episodes.size)

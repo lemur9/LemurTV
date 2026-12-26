@@ -12,6 +12,8 @@ internal object VodManifest : Interceptor {
     private data class Entry(val until: Long, val bytes: ByteArray, val type: MediaType?)
     private val recent = LruCache<HttpUrl, Entry>(4)
 
+    fun clear() = recent.evictAll()
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val req = chain.request()
         val url = req.url

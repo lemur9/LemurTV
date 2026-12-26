@@ -52,14 +52,17 @@ internal class CloudShelf(
     var status by mutableStateOf("等待同步")
         private set
 
-    fun restore() {
+    suspend fun restore() {
         if (loaded || entries.isNotEmpty()) return
-        val snapshot = JSONObject()
-        for ((key, raw) in cache.all + pending()) {
-            val item = runCatching { JSONObject(raw as String) }.getOrNull() ?: continue
-            if (!deleted(item)) snapshot.put(key, item)
+        val restored = withContext(Dispatchers.IO) {
+            val snapshot = JSONObject()
+            for ((key, raw) in cache.all + pending()) {
+                val item = runCatching { JSONObject(raw as String) }.getOrNull() ?: continue
+                if (!deleted(item)) snapshot.put(key, item)
+            }
+            if (snapshot.length() > 0) decodeMap(snapshot) else emptyMap()
         }
-        if (snapshot.length() > 0) show(decodeMap(snapshot))
+        if (!loaded && entries.isEmpty() && restored.isNotEmpty()) show(restored)
     }
 
     private fun pending() = queue.all.mapValues { it.value as String }

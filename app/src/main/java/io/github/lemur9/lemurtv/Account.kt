@@ -117,8 +117,12 @@ internal class Account(app: Application) : AndroidViewModel(app) {
             }
         }
         val library = checkNotNull(sync)
-        library.history.restore()
-        val cached = withContext(Dispatchers.IO) { cache.read(owner) }
+        val cached = coroutineScope {
+            val rows = async(Dispatchers.IO) { cache.read(owner) }
+            library.history.restore()
+            rows.await()
+        }
+        if (api !== client) return
         var first = true
         val fresh = HomeRepository(client).load(cached, {
             withContext(Dispatchers.Main.immediate) {

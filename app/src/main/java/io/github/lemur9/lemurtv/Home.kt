@@ -116,8 +116,10 @@ internal fun Home(
     val homeTab = remember { FocusRequester() }
     val numbers = remember(featured.size) { List(featured.size) { FocusRequester() } }
     val shelves = catalog.visible.entries.toList()
-    val cards = remember(shelves.map { it.key to it.value.size }) {
-        shelves.map { shelf -> List(shelf.value.size) { FocusRequester() } }
+    val cards = shelves.map { shelf ->
+        key(shelf.key) {
+            shelf.value.map { item -> key(item.id) { remember { FocusRequester() } } }
+        }
     }
     val hasHistory = "继续观看" in catalog.visible
     var waitingForHistory by remember { mutableStateOf(returnTab == null && !hasHistory && last == "landing") }
@@ -162,6 +164,9 @@ internal fun Home(
         withFrameNanos { }
         android.util.Log.i("LemurHome","home frame")
         expanded = true
+    }
+    LaunchedEffect(available) {
+        if (last.startsWith("row:") && last !in available) land()
     }
     LaunchedEffect(last) {
         if (!last.startsWith("row") || last.startsWith("row:${catalog.visible.keys.firstOrNull()}:")) scroll.animateScrollTo(0)
@@ -253,20 +258,22 @@ internal fun Home(
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                             items.forEachIndexed { index, item ->
-                                val card = target("row:$title:${item.id}")
-                                val first = title == "继续观看" && index == 0
-                                val slot = card.focusRequester(cards[row][index])
-                                    .then(if (first) Modifier.focusRequester(landing) else Modifier)
-                                    .focusProperties {
-                                        if (index == 0) left = FocusRequester.Cancel
-                                        if (index == items.lastIndex) right = FocusRequester.Cancel
-                                        up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
-                                        if (expanded && row < cards.lastIndex) {
-                                            val next = cards[row + 1]
-                                            down = next[minOf(index, next.lastIndex)]
-                                        } else if (banner.isEmpty()) down = FocusRequester.Cancel
-                                    }
-                                FilmCard(item, title == "继续观看", slot) { open(item) }
+                                key(item.id) {
+                                    val card = target("row:$title:${item.id}")
+                                    val first = title == "继续观看" && index == 0
+                                    val slot = card.focusRequester(cards[row][index])
+                                        .then(if (first) Modifier.focusRequester(landing) else Modifier)
+                                        .focusProperties {
+                                            if (index == 0) left = FocusRequester.Cancel
+                                            if (index == items.lastIndex) right = FocusRequester.Cancel
+                                            up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
+                                            if (expanded && row < cards.lastIndex) {
+                                                val next = cards[row + 1]
+                                                down = next[minOf(index, next.lastIndex)]
+                                            } else if (banner.isEmpty()) down = FocusRequester.Cancel
+                                        }
+                                    FilmCard(item, title == "继续观看", slot) { open(item) }
+                                }
                             }
                         }
                         Spacer(Modifier.height(44.dp))

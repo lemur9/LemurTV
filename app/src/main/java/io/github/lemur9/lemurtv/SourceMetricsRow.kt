@@ -67,7 +67,7 @@ private fun SourceMetricsRow(
 internal fun SourcePanel(
     sources: List<Source>, currentKey: String?, episode: Int, timing: SourceTiming,
     dismiss: () -> Unit, loading: Boolean = false, emptyMessage: String = "暂无来源",
-    select: (Source) -> Unit
+    retry: (() -> Unit)? = null, select: (Source) -> Unit
 ) {
     val ready = !loading && timing.complete(sources, episode)
     val rows = if (ready) timing.ranked(sources, episode, currentKey)
@@ -100,6 +100,10 @@ internal fun SourcePanel(
                             Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> 0
                             else -> return@onPreviewKeyEvent false
                         }
+                        if (rows.isEmpty() && !loading && step == 0 &&
+                            event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                            retry?.invoke()
+                        }
                         if (event.type == KeyEventType.KeyDown && rows.isNotEmpty()) {
                             val position = rows.indexOfFirst { it.key == target }.coerceAtLeast(0)
                             if (step != 0) target = rows[(position + step).coerceIn(rows.indices)].key
@@ -111,8 +115,13 @@ internal fun SourcePanel(
                         Label("播放来源", 32, bold = true, modifier = Modifier.weight(1f))
                         if (rows.isNotEmpty()) Label("${index + 1} / ${rows.size}", 20, Muted)
                     }
-                    if (rows.isEmpty()) Label(emptyMessage, 22, Muted)
-                    else {
+                    if (rows.isEmpty()) {
+                        val message = emptyMessage.ifBlank { "暂无来源" }
+                        if (loading) Label(message, 22, Muted)
+                        else FailureNotice(message) {
+                            if (retry != null) Action("重新加载", compact = true, selected = true, onClick = retry)
+                        }
+                    } else {
                         SourceMetricsRow()
                         LazyColumn(state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             itemsIndexed(rows, key = { _, source -> source.key }) { i, source ->

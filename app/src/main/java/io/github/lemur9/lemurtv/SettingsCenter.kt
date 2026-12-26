@@ -262,6 +262,34 @@ internal fun lanAddress() = runCatching {
 private fun CacheSettings(search: SearchState,report: (String)->Unit) {
     val loader=loaderKey.current
     val scope=rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var size by remember { mutableStateOf("正在统计") }
+    var clearing by remember { mutableStateOf(false) }
+    suspend fun refresh(clear: Boolean) {
+        try {
+            val bytes = io.github.lemur9.lemurtv.player.SeekCache.storage(context, clear)
+            size = when {
+                bytes == 0L -> "0 MB"
+                bytes < 1048576 -> "不足 1 MB"
+                else -> "${bytes / 1048576} MB"
+            }
+            if (clear) report(if (bytes == 0L) "视频缓存已清空" else "部分视频缓存仍在使用")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            size = "暂不可用"
+            if (clear) report("视频缓存清理失败")
+        } finally {
+            if (clear) clearing = false
+        }
+    }
+    LaunchedEffect(context) { refresh(false) }
+    SettingRow("清理视频缓存", if (clearing) "正在清理" else size, arrow = false) {
+        if (!clearing) {
+            clearing = true
+            scope.launch { refresh(true) }
+        }
+    }
     SettingRow("清理海报和背景图") {
         scope.launch {
             loader?.memoryCache?.clear()
