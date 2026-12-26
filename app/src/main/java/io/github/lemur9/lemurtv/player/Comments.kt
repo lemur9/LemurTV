@@ -4,7 +4,6 @@ import android.graphics.Paint
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +24,10 @@ private fun JSONObject.entries(key: String): List<JSONObject> {
 }
 
 internal data class LineKey(val api:MoonApi,val group:String,val episode:Int,val id:Long)
-internal val commentCache = android.util.LruCache<LineKey,List<Line>>(4)
+// Limit by retained lines as well as episode count, especially for feature-length films.
+internal val commentCache = object : android.util.LruCache<LineKey,List<Line>>(120000) {
+    override fun sizeOf(key: LineKey, value: List<Line>) = maxOf(30000, value.size)
+}
 
 internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     private val prefs:android.content.SharedPreferences) {
@@ -36,6 +38,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     var selected by mutableLongStateOf(prefs.getLong(key,0))
     var label by mutableStateOf(prefs.getString("title$key","").orEmpty())
     var offset by mutableIntStateOf(prefs.getInt("delay$key",0))
+    private var matchedId = 0L
     val offsetLabel get() = secondsLabel(offset)
     var revision by mutableIntStateOf(0)
     var status by mutableStateOf("")
@@ -84,6 +87,9 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     suspend fun load(automatic:Boolean,manual:Long):List<Line> {
         if (manual>0) return lines(manual)
         if (!automatic) return emptyList()
+        if (matchedId > 0 && revision == 0) {
+            commentCache.get(LineKey(api,key,number,matchedId))?.let { return it }
+        }
         val title = source.film.name.withoutYear(source.film.year())
         val year = source.film.year()
         val (base,season)=seasonTitle(title)
@@ -111,7 +117,10 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             val eid = entry.optLong("episodeId")
             if (eid<=0) continue
             val result=lines(eid)
-            if (result.isNotEmpty()) return result
+            if (result.isNotEmpty()) {
+                matchedId = eid
+                return result
+            }
         }
         return emptyList()
     }
@@ -128,7 +137,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     }
 }
 
-private fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
+private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
                     words: String, avoid: Boolean, width: Int): List<Line> {
     val free = LongArray(lanes)
     val last=LongArray(lanes) { -30000L }
@@ -138,7 +147,9 @@ private fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
         else -> 480L
     }
     val blocked=words.split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
+    val ctx = currentCoroutineContext()
     return raw.mapNotNull { (t,s) ->
+        ctx.ensureActive()
         if (blocked.any { s.contains(it,true) }) return@mapNotNull null
         val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
         var lane = -1
@@ -212,13 +223,21 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         }
     }
     var time by remember { mutableDoubleStateOf(p.position.toDouble()) }
-    LaunchedEffect(p.engine, p.playing, p.speed, lines, offset, travel, if (p.playing) null else p.position) {
-        time = p.engine.commentPosition.toDouble()
+    var bucket by remember { mutableLongStateOf(0L) }
+    fun publish(ms: Double) {
+        time = ms
+        // Glyph preparation only needs a new window on a second boundary or a seek.
+        bucket = (ms.toLong() - offset) / 1000
+    }
+    LaunchedEffect(p.engine, p.engine.clockRevision, p.playing, p.speed, lines, offset, travel, if (p.playing) null else p.position) {
+        publish(p.engine.commentPosition.toDouble())
         if (!p.playing || lines.isEmpty()) return@LaunchedEffect
         var previous = withFrameNanos { it }
         var sampled = previous
         var estimate = p.engine.commentPosition.toDouble()
         var correction = 0.0
+        var debt = 0.0
+        var cadence = 0.0
         while (isActive) {
             val cursor = estimate.toLong() - offset
             val idx = lines.binarySearchBy(cursor) { it.ms }
@@ -228,9 +247,10 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                 if (gap > 240) {
                     delay(minOf(350L, ((gap - 120) / p.speed).toLong()))
                     estimate = p.engine.commentPosition.toDouble()
-                    time = estimate
+                    publish(estimate)
                     sampled = withFrameNanos { it }
                     previous = sampled
+                    debt = 0.0
                     correction = 0.0
                     continue
                 }
@@ -238,18 +258,28 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
             val frame = withFrameNanos { it }
             val elapsed = (frame - previous) / 1_000_000.0
             previous = frame
-            estimate += elapsed * p.speed * (1.0 + correction)
+            // Spread a missed vsync over several frames, keeping the media clock authoritative.
+            if (cadence == 0.0 || elapsed < cadence * 1.4 || debt > 35.0) {
+                cadence = if (cadence == 0.0) elapsed else cadence * 0.9 + elapsed * 0.1
+            }
+            val advance = minOf(elapsed, maxOf(10.0, cadence * 1.15, elapsed + debt - 48.0))
+            val repay = minOf(debt, advance * 0.075)
+            debt += elapsed - advance - repay
+            estimate += (advance + repay) * p.speed * (1.0 + correction)
             if (frame - sampled >= 100_000_000L) {
                 val error = p.engine.commentPosition - estimate
                 if (kotlin.math.abs(error) > 180) {
                     estimate += error
+                    debt = 0.0
                     correction = 0.0
                 } else {
-                    correction = (error / 900.0).coerceIn(-.04, .04)
+                    val drift = error - debt * p.speed
+                    val target = if (kotlin.math.abs(drift) < 12) 0.0 else (drift / 1200).coerceIn(-.025, .025)
+                    correction += (target - correction) * 0.25
                 }
                 sampled = frame
             }
-            time = estimate
+            publish(estimate)
         }
     }
     // Rasterize text and shadows once off the render path. Keep only a short window in memory.
@@ -266,18 +296,20 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
             color = android.graphics.Color.WHITE
             this.alpha = alpha
         }
-        snapshotFlow { (time.toLong() - offset) / 1000 }.distinctUntilChanged().collectLatest { second ->
+        val metrics = brush.fontMetrics
+        val bitmapHeight = (metrics.bottom - metrics.top).toInt() + 14
+        snapshotFlow { bucket }.collectLatest { second ->
             withContext(Dispatchers.Default) {
                 val from = second * 1000 - travel
                 val begin = lines.binarySearchBy(from) { it.ms }
                 for (i in (if (begin < 0) -begin-1 else begin) until lines.size) {
                     ensureActive()
                     val line = lines[i]
-                    if (line.ms > second * 1000 + 2200) break
+                    if (line.ms > second * 1000 + 3200) break
                     if (glyphs.get(line.text) != null || line.pixels !in 1f..2048f) continue
                     val bitmap = Bitmap.createBitmap(line.pixels.toInt() + 14,
-                        (brush.fontMetrics.bottom - brush.fontMetrics.top).toInt() + 14, Bitmap.Config.ARGB_8888)
-                    android.graphics.Canvas(bitmap).drawText(line.text, 6f, 6f - brush.fontMetrics.top, brush)
+                        bitmapHeight, Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(bitmap).drawText(line.text, 6f, 6f - metrics.top, brush)
                     bitmap.prepareToDraw()
                     glyphs.put(line.text, bitmap)
                 }

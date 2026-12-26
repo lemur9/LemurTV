@@ -18,6 +18,7 @@ import okhttp3.HttpUrl
 internal interface VideoEngine {
     val name: String
     val currentPosition: Long
+    val clockRevision: Int get() = 0
     val commentPosition: Long get() = currentPosition
     val duration: Long
     val bufferedPosition: Long
@@ -53,6 +54,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     private var resume = 0L
     override fun original(ms: Long) = ads?.times?.original(ms) ?: ms
     fun checkAds(active: Boolean, ahead: Long) {
+        rewind.update(active && !seeking, ahead, currentPosition, player.currentMediaItem?.mediaId, player.currentManifest)
         val filter = ads ?: return
         if (!active || seeking) { filter.pause(); return }
         filter.tick(currentPosition, ahead)
@@ -61,12 +63,17 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
         if (resume <= 0 || timeline.isEmpty || reason != Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) return
         val mapped = ads?.times?.playback(resume) ?: resume
+        if (ads != null || player.currentManifest is androidx.media3.exoplayer.hls.HlsManifest) {
+            rewind.arm(Services["prefetch"] != "关闭" &&
+                (Services["buffer"] != "自定义" || Services["behind"] != "0"), mapped)
+        }
         val adjust = mapped != resume
         resume = 0
         if (adjust) player.seekTo(mapped)
     }
     private val media = playbackClient
     val cache = SeekCache(context, OkHttpDataSource.Factory(media).setUserAgent("LemurTV/1.0 Media3"))
+    private val rewind = RewindCache(cache)
     val nextEpisode = NextEpisode(cache)
     private var warmed = false
     private var started = 0L
@@ -107,6 +114,11 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
 
     private val adAudio = AdAudio(player)
     override val name = "ExoPlayer"
+    private val discontinuities = androidx.compose.runtime.mutableIntStateOf(0)
+    override val clockRevision get() = discontinuities.intValue
+    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        discontinuities.intValue++
+    }
     override val commentPosition get() = ads?.commentTime(currentPosition) ?: currentPosition
     override val currentPosition get() = player.currentPosition
     override val duration get() = player.duration
@@ -133,6 +145,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         started = SystemClock.elapsedRealtime()
         jumped = 0L
         val hls = isPlaylist(url)
+        rewind.arm(false)
         val target = mediaTarget(url)
         val token = nextEpisode.consume(target)
         warmed = token != null
@@ -168,15 +181,24 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         if (state == Player.STATE_ENDED) events.finished()
     }
     override fun onIsPlayingChanged(isPlaying: Boolean) = events.playingChanged(isPlaying)
-    override fun onPlayerError(error: PlaybackException) = events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
+    override fun onPlayerError(error: PlaybackException) {
+        adAudio.reset()
+        ads?.pause()
+        rewind.stop()
+        nextEpisode.suspendWork()
+        seeking = false
+        events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
+    }
     override fun play() = player.play()
     override fun pause() {
         ads?.pause()
+        rewind.stop()
         nextEpisode.suspendWork()
         player.pause()
     }
     override fun seekTo(ms: Long) {
         ads?.pause()
+        rewind.stop()
         nextEpisode.suspendWork()
         jumped = SystemClock.elapsedRealtime()
         Log.d("LemurCache", "seek=${player.currentPosition}->$ms aheadTo=${player.bufferedPosition} diskKB=${cache.readBytes/1024}")
@@ -194,6 +216,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun release() {
         adAudio.reset()
         ads?.close()
+        rewind.close()
         nextEpisode.close()
         player.removeAnalyticsListener(cache)
         player.removeListener(this)

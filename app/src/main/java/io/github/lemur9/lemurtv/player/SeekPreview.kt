@@ -44,7 +44,7 @@ internal class SeekPreview(private val commit: (Long) -> Unit) {
     }
 
     fun up() {
-        if (target != null) schedule(230)
+        if (target != null) schedule(if (count == 1) 145 else 180)
     }
 
     fun finish() {

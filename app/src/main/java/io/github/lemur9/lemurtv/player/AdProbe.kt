@@ -35,10 +35,16 @@ private fun decodeHead(b: ByteArray): VideoHead? {
     return null
 }
 
-internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient) {
+internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, private val preload: Boolean = false) {
     private val groups = list.groups
     private val heads = ConcurrentHashMap<Int, VideoHead>()
     private val tails = ConcurrentHashMap<Int, VideoHead>()
+    private val session = System.identityHashCode(this)
+    private fun trace(event: String, group: Int) {
+        if (preload && android.util.Log.isLoggable("LemurProbe", android.util.Log.VERBOSE)) {
+            android.util.Log.v("LemurProbe", "session=$session $event=$group known=$count")
+        }
+    }
     val count get() = heads.size
     private var pending = false
     val complete get() = count == groups.size && !pending
@@ -84,8 +90,10 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient) {
                 launch {
                     while (isActive) {
                         val i = queue.poll() ?: break
+                        trace("request", i)
                         val result = probe(groups[i].first) ?: continue
                         heads[i] = result
+                        trace("saved", i)
                     }
                 }
             }
@@ -117,8 +125,12 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient) {
                     while (isActive) {
                         val j = verify.poll() ?: break
                         val g = groups[j]
+                        if (g.first != g.last) trace("tail", j)
                         val end = if (g.first == g.last) heads[j] else probe(g.last)
-                        if (end != null) tails[j] = end
+                        if (end != null) {
+                            tails[j] = end
+                            trace("verifiedTail", j)
+                        }
                     }
                 }
             }

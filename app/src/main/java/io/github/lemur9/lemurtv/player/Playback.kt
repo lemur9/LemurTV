@@ -85,8 +85,8 @@ internal class Playback(
     fun save() {
         pausedSeekAt = 0L
         if (!rendered || released) return
-        val time = engine.original(engine.currentPosition)
-        val total = engine.original(engine.duration)
+        val time = engine.original(if (engine.duration > 0) engine.currentPosition else position)
+        val total = engine.original(engine.duration.takeIf { it > 0 } ?: duration)
         if (total <= 0 || time < 1000 || lastSaved == time / 1000) return
         lastSaved = time / 1000
         lastWrite = android.os.SystemClock.elapsedRealtime()

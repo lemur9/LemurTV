@@ -26,7 +26,8 @@ internal class NextEpisode(private val cache: SeekCache) {
     private var token = ""
     private var failures = 0
     private var retryAfter = 0L
-    private var completed = false
+    private var mediaReady = false
+    private var pendingProbe: AdProbe? = null
 
     fun update(raw: String?, eligible: Boolean, ahead: Long, full: Boolean, resumeMs: Long) {
         if (!eligible || (!full && ahead < 3500)) {
@@ -34,7 +35,7 @@ internal class NextEpisode(private val cache: SeekCache) {
             return
         }
         if (!full && ahead < 8000) return
-        if (completed || failures >= 3 || job?.isActive == true ||
+        if ((mediaReady && pendingProbe == null) || failures >= 3 || job?.isActive == true ||
             android.os.SystemClock.elapsedRealtime() < retryAfter) return
         val url = raw?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() &&
             it.password.isEmpty() && isPlaylist(it) } ?: return
@@ -45,23 +46,39 @@ internal class NextEpisode(private val cache: SeekCache) {
         }
         if (target != planned) return
         val plannedId = token
-        val factory = cache.preloadFactory(plannedId, OkHttpDataSource.Factory(client)
-            .setUserAgent("LemurTV/1.0 Media3")) ?: return
         val filter = ads
+        val resumeProbe = pendingProbe
+        val factory = if (mediaReady) null else cache.preloadFactory(plannedId,
+            OkHttpDataSource.Factory(client).setUserAgent("LemurTV/1.0 Media3")) ?: return
         job = scope.launch {
             try {
                 delay(350)
-                Log.d("LemurNext", "start aheadMs=$ahead")
-                var manifest: Pair<HttpUrl,String>? = null
-                val bytes = withTimeoutOrNull(45000) { fill(target, factory, resumeMs) { base, text -> manifest = base to text } } ?: error("timeout")
-                check(bytes > 0)
-                ensureActive()
-                withContext(Dispatchers.Main.immediate) { ensureActive(); completed = planned == target && plannedId == token }
-                Log.i("LemurNext", "prefetchedKB=${bytes / 1024}")
-                if (filter != null) manifest?.let { (base, text) ->
-                    try { filter.prefetch(base, text) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { Log.d("LemurAds", "next unavailable") }
+                var probe = resumeProbe
+                if (factory != null) {
+                    Log.d("LemurNext", "start aheadMs=$ahead")
+                    var manifest: Pair<HttpUrl, String>? = null
+                    val bytes = withTimeoutOrNull(45000) {
+                        fill(target, factory, resumeMs) { base, text -> manifest = base to text }
+                    } ?: error("timeout")
+                    check(bytes > 0)
+                    ensureActive()
+                    probe = manifest?.let { (base, text) -> filter?.nextProbe(base, text) }
+                    withContext(Dispatchers.Main.immediate) {
+                        ensureActive()
+                        if (planned != target || plannedId != token) throw CancellationException()
+                        mediaReady = true
+                        pendingProbe = probe
+                    }
+                    Log.i("LemurNext", "prefetchedKB=${bytes / 1024}")
+                } else {
+                    Log.d("LemurNext", "resume probe known=${probe?.count}")
+                }
+                if (filter != null && probe != null) {
+                    filter.prefetch(probe)
+                    withContext(Dispatchers.Main.immediate) {
+                        ensureActive()
+                        if (pendingProbe === probe) pendingProbe = null
+                    }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -140,11 +157,12 @@ internal class NextEpisode(private val cache: SeekCache) {
 
     fun consume(url: HttpUrl): String? {
         stop()
-        val match = token.takeIf { completed && planned == url }
+        val match = token.takeIf { mediaReady && planned == url }
         planned = null
         failures = 0
         retryAfter = 0L
-        completed = false
+        mediaReady = false
+        pendingProbe = null
         return match
     }
 

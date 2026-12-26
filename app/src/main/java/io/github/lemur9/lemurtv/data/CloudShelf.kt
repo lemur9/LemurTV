@@ -21,6 +21,30 @@ internal class CloudShelf(
         if (path == "playrecords") "progress-$bucket" else "favorites-out-$bucket", 0)
     private val lock = Mutex()
     private var writer: Job? = null
+    private var retry: Job? = null
+    private var lastRead = 0L
+
+    private fun retryHistory() {
+        if (path != "playrecords" || retry?.isActive == true || pending().isEmpty()) return
+        retry = scope.launch {
+            for (wait in listOf(3000L, 10000L, 30000L)) {
+                delay(wait)
+                if (pending().isEmpty()) break
+                try { refresh() } catch (_: Expired) { expired(); break }
+                if (pending().isEmpty()) break
+            }
+        }
+    }
+
+    private fun combine(local: JSONObject, remote: JSONObject?): JSONObject {
+        if (path != "playrecords" || remote == null || deleted(local) || !local.has(EPISODES)) return local
+        val merged = remote.episodePoints().toMutableMap()
+        for ((number, point) in local.episodePoints()) {
+            if (point.saved >= (merged[number]?.saved ?: -1L)) merged[number] = point
+        }
+        val total = maxOf(local.optInt("total_episodes", 1), remote.optInt("total_episodes", 1))
+        return local.put("total_episodes", total).withPoints(merged)
+    }
     private var loaded = false
     private var entries = emptyMap<String, Film>()
     var films by mutableStateOf(emptyList<Film>())
@@ -54,7 +78,9 @@ internal class CloudShelf(
         if (values.isEmpty() || !scope.isActive) return
         val edit = queue.edit()
         val visible = entries.toMutableMap()
-        values.forEach { (key, value) ->
+        values.forEach { (key, incoming) ->
+            val previous = if (path == "playrecords") queue.getString(key, null) ?: cache.getString(key, null) else null
+            val value = combine(incoming, previous?.let { runCatching { JSONObject(it) }.getOrNull() })
             edit.putString(key, value.toString())
             if (deleted(value)) visible.remove(key)
             else visible.putAll(decodeMap(JSONObject().put(key, value)))
@@ -64,7 +90,8 @@ internal class CloudShelf(
         status = "同步中"
         if (writer?.isActive != true) writer = scope.launch {
             try {
-                if (!loaded) refresh() else lock.withLock { flush() }
+                val stale = path == "playrecords" && android.os.SystemClock.elapsedRealtime() - lastRead >= 60000
+                if (!loaded || stale) refresh() else lock.withLock { flush() }
             } catch (_: Expired) { expired() }
         }
     }
@@ -102,6 +129,8 @@ internal class CloudShelf(
                 catch (_: Exception) { failed = true }
             }
         }
+        failed = failed && pending().isNotEmpty()
+        if (failed) retryHistory()
         loaded = !failed
         status = if (failed) "本地已保存 · 待同步" else "已同步"
     }
@@ -121,6 +150,7 @@ internal class CloudShelf(
                 val ledgers = remote.keys().asSequence().mapNotNull { remote.optJSONObject(it)?.optJSONObject(EPISODES) }.toList()
                 android.util.Log.d("LemurHistory", "remote ledgers=${ledgers.size} points=${ledgers.sumOf { it.length() }} cleared=${ledgers.sumOf { map -> map.keys().asSequence().count { map.optJSONObject(it)?.optLong("time") == 0L } }}")
             }
+            lastRead = android.os.SystemClock.elapsedRealtime()
             val snapshot = cache.edit().clear()
             for (key in remote.keys()) {
                 remote.optJSONObject(key)?.let { snapshot.putString(key, it.toString()) }
@@ -130,11 +160,7 @@ internal class CloudShelf(
                 val local = JSONObject(raw)
                 val other = remote.optJSONObject(key)
                 if (path == "playrecords" && other != null && !deleted(local) && local.has(EPISODES)) {
-                    val merged = other.episodePoints().toMutableMap()
-                    for ((number, point) in local.episodePoints()) {
-                        if (point.saved >= (merged[number]?.saved ?: -1L)) merged[number] = point
-                    }
-                    val updated = local.withPoints(merged)
+                    val updated = combine(local, other)
                     queue.edit().putString(key, updated.toString()).apply()
                     if (deleted(updated)) remote.remove(key) else remote.put(key, updated)
                 } else if ((other == null && deleted(local)) ||
@@ -149,6 +175,7 @@ internal class CloudShelf(
         catch (e: Expired) { throw e }
         catch (_: Exception) {
             loaded = false
+            retryHistory()
             val fallback = JSONObject()
             for ((key, raw) in cache.all + pending()) {
                 val item = JSONObject(raw as String)

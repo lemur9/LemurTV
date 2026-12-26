@@ -92,25 +92,27 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
             }
         }
 
-    suspend fun prefetch(base: HttpUrl, text: String) {
-        val list = AdPlaylist.read(base, text) ?: return
-        if (saved(list) != null) {
-            Log.d("LemurAds", "next cached")
-            return
-        }
-        val probe = AdProbe(list, client)
+    fun nextProbe(base: HttpUrl, text: String): AdProbe? = runCatching {
+        val list = AdPlaylist.read(base, text) ?: return null
+        if (saved(list)?.second == true) return null
+        AdProbe(list, client, preload = true)
+    }.getOrNull()
+
+    suspend fun prefetch(probe: AdProbe) {
+        val list = probe.list
+        val existing = saved(list)?.first.orEmpty()
         val opening = probe.opening()
         val start = SystemClock.elapsedRealtime()
         if (opening.size < list.groups.size) {
             val first = probe.scan(opening, 3, 3500)
             if (first.isNotEmpty()) {
-                save(list, first, false)
+                if (list.valid(existing + first)) save(list, existing + first, false)
                 Log.i("LemurAds", "next verified=${first.size} ms=${SystemClock.elapsedRealtime()-start}")
             }
         }
         val remaining = (15000 - (SystemClock.elapsedRealtime()-start)).coerceAtLeast(1)
         val cuts = probe.scan(list.groups.indices, 3, remaining)
-        save(list, cuts, probe.complete)
+        if (list.valid(existing + cuts)) save(list, existing + cuts, probe.complete)
         Log.i("LemurAds", "next known=${probe.count}/${list.groups.size} cuts=${cuts.size} complete=${probe.complete}")
     }
 

@@ -22,9 +22,10 @@ internal class AdAudio(private val player: Player) : Runnable {
     override fun run() {
         val range = interval ?: return
         val position = player.currentPosition
+        if (player.playerError != null || player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED) return reset()
         if (landing) {
-            if (player.playbackState == Player.STATE_READY && position > range.last ||
-                player.playerError != null || player.playbackState == Player.STATE_ENDED) reset()
+            if (player.playbackState == Player.STATE_READY && position > range.last) reset()
             else handler.postDelayed(this, 25)
             return
         }
