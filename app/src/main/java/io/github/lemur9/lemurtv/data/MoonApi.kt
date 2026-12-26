@@ -21,6 +21,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
     } ?: throw ApiFailure("请输入完整的 HTTPS 服务地址，不含账号、参数或片段")
     val server = root.toString().trimEnd('/')
+    val cacheIdentity = Any()
     private val refresh = Mutex()
     @Volatile private var session = restored
     private val client = OkHttpClient.Builder()

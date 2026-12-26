@@ -2,6 +2,7 @@
 # Prepare local artifacts only. Publishing remains an explicit step.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 tools/privacy-check.py
 tasks=(:app:assembleRelease)
 if [[ ${1:-} == --include-debug ]]; then
     tasks+=(:app:assembleDebug)
@@ -32,6 +33,7 @@ for variant in ["release", "debug"][:int(sys.argv[1])]:
     if (version, code) != (item["versionName"], item["versionCode"]):
         sys.exit("Mismatched versions")
     source = folder/item["outputFile"]
+    subprocess.run(["python3","tools/privacy-check.py","--apk",str(source)],check=True)
     subprocess.run([signer,"verify","--print-certs",source],check=True)
     name = f"LemurTV-v{version}-arm{suffix}.apk"
     target = output/name

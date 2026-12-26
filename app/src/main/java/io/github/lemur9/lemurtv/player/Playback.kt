@@ -266,7 +266,7 @@ internal class Playback(
         playing = false
         loading = false
         error = "当前线路播放失败"
-        Log.w("LemurPlayback", "engine=${engine.name} error=$message")
+        Log.w("LemurPlayback", "engine=${engine.name} playback failed")
         reveal()
         if (switching) selected = 6
     }

@@ -7,3 +7,10 @@ local.properties
 *.keystore
 key.properties
 *.apk
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.aab

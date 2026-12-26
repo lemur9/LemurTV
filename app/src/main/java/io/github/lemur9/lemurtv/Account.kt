@@ -166,6 +166,9 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         cache.clear()
         sync?.close()
         sync = null
+        io.github.lemur9.lemurtv.player.commentCache.evictAll()
+        io.github.lemur9.lemurtv.player.VodManifest.clear()
+        Services.artwork.evictAll()
         api = null
         catalog = null
         error = ""

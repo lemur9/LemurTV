@@ -1,10 +1,25 @@
 # LemurTV
 
-[下载独立版 v1.3.1](https://github.com/lemur9/LemurTV/releases/tag/v1.3.1) · [安装说明与已知限制](docs/RELEASE-1.3.1.md)
+面向 Android TV 和投影仪的点播客户端。支持遥控器操作、扫码登录、按集续播、换源、弹幕和观看历史同步。
 
-面向遥控器操作的 Android TV 客户端。填写 MoonTVPlus 站点的 HTTPS 根地址，按遥控器确认键打开输入法。支持账号密码登录和扫码登录。设置中可检查更新或退出本机登录。可浏览片单、搜索影片、查看详情、选择来源和集数。支持 Media3 ExoPlayer 和 MPV 点播（控制栏可保留进度切换内核）、换源、自动下一集和观看进度同步。
+[下载最新版](https://github.com/lemur9/LemurTV/releases/latest) · [版本记录](https://github.com/lemur9/LemurTV/releases) · [功能说明](docs/FEATURE_GAPS.md) · [维护与发布](docs/MAINTENANCE.md)
 
-设置中心可配置豆瓣、TMDB、Bangumi、M3U8 代理、解码偏好和弹幕。ExoPlayer 控制栏可匹配与校准分集弹幕，或设置按线路共享的片头片尾。详见[使用说明和功能对照](docs/FEATURE_GAPS.md)及[投影仪验证记录](docs/VALIDATION.md)。
+## 安装与升级
+
+1. 准备 Android 8.0 或更高版本的 ARM 电视设备，以及可用的 MoonTVPlus 兼容 HTTPS 登录站点。应用不内置个人站点、账户或 TMDB 密钥。
+2. 日常使用选择文件名以 **-arm.apk** 结尾的正式版。已使用调试版并希望保留配置时，选择 **-arm-debug.apk**。两个版本数据独立，升级同一版本时直接覆盖安装。
+3. 将 APK 传到电视，用文件管理器打开并确认安装。首次安装可能需要允许该文件管理器安装应用。
+4. 在电视上输入站点和账号，或选择扫码登录，在同一可信局域网内用手机填写。登录后可在「设置 → 手机配置」修改选填服务。
+
+## 界面预览
+
+| 电影筛选 | 动漫每日放送 |
+| --- | --- |
+| ![电影筛选](docs/screenshots/browse-movie.jpg) | ![每日放送](docs/screenshots/browse-calendar.jpg) |
+| 剧集分类 | 综艺分类 |
+| ![剧集分类](docs/screenshots/browse-series.jpg) | ![综艺分类](docs/screenshots/browse-show.jpg) |
+
+以上为已有版本的投影仪截图。片单内容和海报随站点配置变化。
 
 ## 构建
 
@@ -33,4 +48,4 @@
 
 在「设置 → 关于与更新」手动检查或开关自动下载。在带有此功能的版本中，应用进入前台时检查更新，确认已是最新版后六小时内不重复自动查询。下载完成后由用户确认安装。旧版 v1.3.0 及以前需先手动升级一次。
 
-发布时同时增加 versionName 和 versionCode。运行 `tools/prepare-release.sh` 生成正式包和校验清单，签名配置可追加 `-PreleaseSigningFile=路径`。如需同时提供调试更新，在第一个参数传入 `--include-debug`，使用原调试签名构建。调试包允许调试，发布到公开仓库前应确认用途。将输出目录的 APK 和 SHA256SUMS.txt 一起上传到同版本 vX.Y.Z 的 GitHub 正式发布并设为 Latest。工具本身不会上传文件。
+发布维护请参阅[检查与发布流程](docs/MAINTENANCE.md)。
