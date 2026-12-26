@@ -13,17 +13,20 @@ internal object Services {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .readTimeout(35, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
     @Volatile private var config = JSONObject()
-    fun init(context: Context) {
+    @Synchronized fun init(context: Context) {
         vault = SessionStore(context,"service-settings")
         config = vault.read()?.let { JSONObject(it.cookie) } ?: JSONObject()
     }
-    operator fun get(key: String) = config.optString(key, if (key == "dan") "https://example.invalid" else "")
+    operator fun get(key: String) = config.optString(key, "")
     val artwork = android.util.LruCache<String,String>(80)
-    fun save(data: JSONObject) {
+    fun update(key: String, value: String) = update(mapOf(key to value))
+    @Synchronized fun update(values: Map<String,String>) {
+        val data = JSONObject(config.toString())
+        values.forEach { (key,value) -> data.put(key,value) }
         vault.save(Session("services",data.toString(),""))
         config = data
-        artwork.evictAll()
-        io.github.lemur9.lemurtv.player.commentCache.evictAll()
+        if (values.keys.any { it in setOf("tmdb","tmdbImage","key","bgm","bgmRoute","bgmImage","bgmCdn") }) artwork.evictAll()
+        if (values.keys.any { it in setOf("dan","danMode","token") }) io.github.lemur9.lemurtv.player.commentCache.evictAll()
     }
     suspend fun fetch(root: String, path: String, args: Map<String,String>, token: String = "") =
         withContext(Dispatchers.IO) {
@@ -32,7 +35,7 @@ internal object Services {
             require(url.isHttps && url.username.isBlank() && url.password.isBlank())
             val request = Request.Builder().url(url).apply {
                 header("User-Agent","LemurTV/0.1 AndroidTV")
-                if (path.startsWith("rexxar/")) header("Referer","https://movie.douban.com/")
+                if (path.startsWith("rexxar/") && get("referer").isNotBlank()) header("Referer",get("referer") + "/")
                 if (token.isNotEmpty()) header("Authorization","Bearer $token")
             }.build()
             suspendCancellableCoroutine<JSONObject> { result ->
@@ -48,7 +51,10 @@ internal object Services {
                                 if (!it.isSuccessful) throw ApiFailure("服务返回 HTTP ${it.code}", it.code)
                                 val body = it.body.source()
                                 require(!body.request(12L*1024*1024))
-                                JSONObject(body.readUtf8())
+                                val json = body.readUtf8().trimStart()
+                                if (path == "calendar" && json.startsWith("[")) {
+                                    JSONObject().put("items",org.json.JSONArray(json))
+                                } else JSONObject(json)
                             }
                         })
                     }
@@ -58,11 +64,11 @@ internal object Services {
 
     suspend fun match(film: Film, tv: Boolean = false): JSONObject? {
         val key = get("key")
-        if (key.isBlank()) return null
+        if (key.isBlank() || get("tmdb").isBlank()) return null
         val title = film.name.withoutYear(film.year()).let { if (tv) seasonTitle(it).first else it }
         val args = mapOf("query" to title, "language" to "zh-CN") +
             if (key.length < 60) mapOf("api_key" to key) else emptyMap()
-        val list = fetch(get("tmdb").ifEmpty { "https://api.themoviedb.org/3" },
+        val list = fetch(get("tmdb"),
             "search/multi", args, if (key.length >= 60) key else "").getJSONArray("results")
         for (i in 0 until list.length()) {
             val item = list.getJSONObject(i)
@@ -81,19 +87,14 @@ internal fun Services.picture(raw:String, server:String, anime:Boolean):String {
     val url=raw.toHttpUrlOrNull() ?: return ""
     if (!url.isHttps || url.username!="" || url.password!="") return ""
     if (if (anime) url.host!="lain.bgm.tv" else !url.host.endsWith(".doubanio.com")) return raw
-    val prefix=if (anime) "lain.bgm" else "img.doubanio"
     val root=when(get(if (anime) "bgmRoute" else "imageRoute")) {
-        "本站代理" -> return if (server.isBlank()) raw else "$server/api/image-proxy?url="+android.net.Uri.encode(raw)
-        "腾讯云" -> "https://$prefix.cmliussss.net"
-        "阿里云" -> "https://$prefix.cmliussss.com"
-        "Shinya" -> "https://lain.bgm.shinya.click"
-        "官方 CDN" -> "https://img3.doubanio.com"
-        "直连" -> return raw
-        else -> get(if (anime) "bgmImage" else "image").ifBlank {
-            if (url.host=="img3.doubanio.com" && url.encodedPath.startsWith("/view/photo/")) "https://img9.doubanio.com"
-            else return raw
-        }
+        "站点代理" -> return if (server.isBlank()) raw else "$server/api/image-proxy?url="+android.net.Uri.encode(raw)
+        "指定 CDN" -> get(if (anime) "bgmCdn" else "cdn")
+        "封面替换" -> if (url.host=="img3.doubanio.com" && url.encodedPath.startsWith("/view/photo/")) get("cdn") else return raw
+        "自定义" -> get(if (anime) "bgmImage" else "image")
+        else -> return raw
     }
+    if (root.isBlank()) return raw
     return root+url.encodedPath
 }
 
@@ -102,10 +103,10 @@ internal suspend fun Services.backdrop(film:Film,server:String):String? {
     artwork.get(id)?.let { return it }
     val path=try { match(film)?.optString("backdrop_path") }
         catch (e:CancellationException) { throw e } catch (_:Exception) { null }
-    if (path!=null && path.startsWith("/")) return "https://image.tmdb.org/t/p/w1280$path".also { artwork.put(id,it) }
-    if (get("bgmRoute") in listOf("","关闭")) return null
+    if (get("tmdbImage").isNotBlank() && path!=null && path.startsWith("/") && !path.startsWith("//")) return (get("tmdbImage") + path).also { artwork.put(id,it) }
+    if (get("bgm").isBlank() || get("bgmRoute") in listOf("","关闭")) return null
     val title=film.name.withoutYear(film.year())
-    val list=fetch(get("bgm").ifBlank { "https://api.bgm.tv" },"search/subject/"+android.net.Uri.encode(title),
+    val list=fetch(get("bgm"),"search/subject/"+android.net.Uri.encode(title),
         mapOf("type" to "2","responseGroup" to "small")).optJSONArray("list") ?: return null
     for (i in 0 until list.length()) {
         val item=list.getJSONObject(i)

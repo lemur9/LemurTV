@@ -1,0 +1,118 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LemurTV · 手机配置</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#091017;color:#edf6fa;font:16px system-ui,sans-serif;max-width:540px;padding:22px 18px 120px;color-scheme:dark}
+header,nav,.flex,footer{display:flex;justify-content:space-between;align-items:center;gap:10px}
+h1{font-size:25px;margin:0;letter-spacing:-1px}span,small,output{color:#60ead1}small,output,p{font-size:13px}p{color:#a6bbc9;line-height:1.6}
+button,select,input{font:inherit;border:none;color:inherit;border-radius:12px;background:#20313e;padding:13px;min-width:0}
+button{font-weight:600;cursor:pointer}button:active,.on,#select{background:#53efd3;color:#082327}
+button:disabled{opacity:.45}nav{margin:24px 0 16px}nav button,footer button{flex:1}
+details{margin:12px 0;padding:0 16px;background:#111f29;border-radius:17px}
+summary{padding:18px 0;font-size:17px;font-weight:600;cursor:pointer}
+label{display:block;color:#ccdae1;padding:14px 0 10px;border-top:1px solid #263844;font-size:14px}
+input,select{width:100%;outline-color:#53efd3}.flex button{font-size:14px;white-space:nowrap;color:#76ebd9}
+.flex{padding-bottom:12px}output{display:block;padding-bottom:10px}
+footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,540px);padding:12px 18px calc(16px + env(safe-area-inset-bottom));background:#091017ef}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:42px}#pad button{height:13vh;font-size:19px}
+[hidden]{display:none!important}#msg{max-width:52%;font-size:14px}
+</style>
+<header><h1>Lemur<span>TV</span></h1><small id="status">正在连接</small></header>
+<nav><button id="config" class="on">手机配置</button><button id="remote">遥控器</button></nav>
+<section id="settings">
+<p>已有密钥不会显示。检测只检查电视能否连接服务器，不验证密钥或具体接口。</p>
+<div id="groups"></div>
+<footer><span id="msg" role="status"></span><button class="on" id="save" disabled>保存到电视</button></footer>
+</section>
+<div id="pad" hidden><i></i><button id="up">↑</button><i></i>
+<button id="left">←</button><button id="select">确认</button><button id="right">→</button>
+<i></i><button id="down">↓</button><i></i><button id="back">返回</button><button id="play">播放</button><button id="menu">菜单</button></div>
+<script>/*BUNDLE*/</script>
+<script>
+const $=id=>document.getElementById(id),make=tag=>document.createElement(tag)
+const key=Uint8Array.from(atob(location.hash.slice(1).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+history.replaceState(null,'','/')
+async function rpc(op,data={}){
+ const iv=crypto.getRandomValues(new Uint8Array(12));iv[0]=0
+ const content=new TextEncoder().encode(JSON.stringify({op,...data}))
+ const packet=new Uint8Array(12+content.length+16)
+ packet.set(iv);packet.set(LT.gcm(key,iv).encrypt(content),12)
+ const res=await fetch('/rpc',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:packet,cache:'no-store'})
+ iv[0]=1
+ const out=JSON.parse(new TextDecoder().decode(LT.gcm(key,iv).decrypt(new Uint8Array(await res.arrayBuffer()))))
+ if(out.error)throw new Error(out.error)
+ return out
+}
+let edits={}, busy=false, rules=[]
+function error(e){$('msg').textContent=e.message.includes('请')||e.message.includes('密钥')?e.message:'连接失败，请重新扫码'}
+function change(item,input,clear=false){
+ const v=input.value.trim()
+ if(clear)edits[item.id]=''
+ else if(v===item.value)delete edits[item.id]
+ else edits[item.id]=v
+ $('msg').textContent=Object.keys(edits).length?'未保存':''
+ $('save').disabled=busy||!Object.keys(edits).length
+}
+function refresh(){
+ for(const [item,box] of rules)box.hidden=!item.allowed.includes($(item.parent).value)
+}
+function field(section,item){
+ const box=make('div')
+ if(item.parent)rules.push([item,box])
+ const label=make('label'),row=make('div'),input=make(item.options?'select':'input'),out=make('output')
+ label.textContent=item.name;label.htmlFor=item.id;row.className='flex'
+ input.id=item.id; input.autocomplete='off'
+ if(item.options)for(const [k,v] of Object.entries(item.options))input.add(new Option(v,k))
+ else{
+  input.type=item.secret?'password':item.url?'url':'text'
+  input.spellcheck=false;input.autocapitalize='off'
+  if(item.number){input.inputMode='numeric';input.maxLength=3;input.placeholder=item.min+'–'+item.max;label.textContent+=item.id==='season'?'':'（秒）'}
+  input.placeholder=item.secret&&item.set?'已设置，留空不修改':item.url?'https://':'未设置'
+ }
+ input.value=item.value
+ input.oninput=()=>{out.hidden=true;change(item,input);refresh()}
+ row.append(input);out.hidden=true
+ if(item.url){
+  const b=make('button');b.textContent='检测'
+  b.onclick=async()=>{
+   const value=input.value.trim()
+   if(!value){out.hidden=false;out.textContent='请先填写地址';return}
+   b.disabled=true;out.hidden=false;out.textContent='电视正在连接…'
+   try{out.textContent=(await rpc('test',{key:item.id,value})).result}
+   catch(e){out.textContent='请检查 HTTPS 地址和电视连接'}
+   finally{b.disabled=false}
+  };row.append(b)
+ }
+ if(item.secret&&item.set){
+  const b=make('button');b.textContent='清除'
+  b.onclick=()=>{input.value='';change(item,input,true);out.hidden=false;out.textContent='保存后清除'};row.append(b)
+ }
+ box.append(label,row,out);section.append(box)
+}
+async function load(){
+ const groups=$('groups'),opened=[...groups.querySelectorAll('details[open]')].map(s=>s.firstChild.textContent)
+ const form=await rpc('form')
+ groups.replaceChildren();rules=[]
+ for(const group of form.groups){
+  const d=make('details'),title=make('summary');title.textContent=group.title;d.append(title)
+  d.open=opened.length?opened.includes(group.title):group.title==='播放与快进'
+  for(const item of group.items)field(d,item)
+  groups.append(d)
+ }
+ refresh();$('status').textContent='电视已连接'
+}
+$('save').onclick=async()=>{
+ if(busy)return
+ busy=true;$('groups').inert=true;$('save').disabled=true;$('msg').textContent='保存中…'
+ try{const values=Object.fromEntries(Object.entries(edits).filter(([id])=>!$(id).closest('[hidden]')));if(!Object.keys(values).length){$('msg').textContent='当前没有改动';return}await rpc('save',{values});edits={};$('msg').textContent='电视已保存';await load()}
+ catch(e){error(e)}
+ finally{busy=false;$('groups').inert=false;$('save').disabled=!Object.keys(edits).length}
+}
+function tab(config){
+ $('settings').hidden=!config;$('pad').hidden=config
+ $('config').classList.toggle('on',config);$('remote').classList.toggle('on',!config)
+ if(config&&!Object.keys(edits).length)load().catch(error)
+}
+$('config').onclick=()=>tab(true);$('remote').onclick=()=>tab(false)
+for(const b of $('pad').querySelectorAll('button'))b.onclick=()=>rpc(b.id).then(()=>$('status').textContent='电视已连接').catch(()=>$('status').textContent='请重新扫码')
+load().catch(e=>{$('status').textContent='未连接';error(e)})
+</script></html>

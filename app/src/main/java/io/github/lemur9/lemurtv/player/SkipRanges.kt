@@ -25,15 +25,14 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
             .distinct()
     }
     fun menu(p: Playback):List<String> {
-        val total = p.original(p.duration)
+        val total = p.duration
         val active=segments(total)
-        fun tail(ms: Long) = p.duration - p.display(total - ms)
         return listOf("本线路自动跳过    "+if (enabled) "开" else "关",
-            "片头起点    "+clock(p.display(points[0])),"片头终点    "+clock(p.display(points[1])),
-            "片尾起点    剩余 "+clock(tail(points[2])),"片尾终点    剩余 "+clock(tail(points[3])),
+            "片头起点    "+clock(points[0]),"片头终点    "+clock(points[1]),
+            "片尾起点    剩余 "+clock(points[2]),"片尾终点    剩余 "+clock(points[3]),
             if (confirm) "再次确认清除本线路标记" else "清除本线路标记",
             if (active.isEmpty()) "暂无有效区间" else "本集有效区间   ·   ${active.size}",
-            status)+active.map { "${it.name}    ${clock(p.display(it.start))} – ${clock(p.display(it.end))}" }
+            status)+active.map { "${it.name}    ${clock(it.start)} – ${clock(it.end)}" }
     }
     fun change(index:Int, direction:Int, p:Playback) {
         val reset=confirm
@@ -45,15 +44,12 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
             }
             in 1..4 -> {
                 if (p.duration<=0) return
-                val total = p.original(p.duration)
                 val fromEnd = index > 2
                 val marker = points[index-1]
-                val shown = if (fromEnd) p.duration - p.display(total-marker) else p.display(marker)
                 val current = p.engine.currentPosition
-                val value = if (direction != 0) shown + direction * 1000L
+                val value = if (direction != 0) marker + direction * 1000L
                     else if (fromEnd) p.duration-current else current
-                val edited = value.coerceIn(0,p.duration) / 1000 * 1000
-                val ms = if (fromEnd) total - p.original(p.duration-edited) else p.original(edited)
+                val ms = value.coerceIn(0,p.duration) / 1000 * 1000
                 points=points.toMutableList().apply { set(index-1,ms) }
                 prefs.edit().putLong("$key:${index-1}",ms).apply()
             }
@@ -66,18 +62,19 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
         used.clear()
     }
     fun check(p:Playback) {
-        if (!enabled || !p.playing || p.loading || p.panel.isNotEmpty() || !p.engine.seekable) return
-        val now=p.original(p.engine.currentPosition)
-        val target=segments(p.original(p.duration)).firstOrNull { now in it.start until it.end && it !in used } ?: return
+        if (p.preview.target != null || !enabled || !p.playing || p.loading || p.panel.isNotEmpty() || !p.engine.seekable) return
+        val now=p.engine.currentPosition
+        val target=segments(p.duration).firstOrNull { now in it.start until it.end && it !in used } ?: return
         used.add(target)
-        p.position=p.display(target.end)
+        p.position=target.end
         p.engine.seekTo(p.position)
         p.notice="已跳过${target.name}"
         android.util.Log.i("LemurPlayback","skip ${target.name} $now -> ${target.end}")
     }
     suspend fun lookup(source:Source,number:Int) {
         if (Services["intro"]!="开启") return
-        if (Services["key"].isBlank()) { status="请配置 TMDB 密钥"; return }
+        if (Services["introApi"].isBlank() && Services["segments"].isBlank()) { status="未设置片头片尾服务"; return }
+        if (Services["tmdb"].isBlank() || Services["key"].isBlank()) { status="请配置 TMDB 密钥"; return }
         status="正在匹配在线区间…"
         try {
             online=detect(source,number)
@@ -100,21 +97,22 @@ private suspend fun detect(source:Source,number:Int):List<Segment> {
         val end=obj.optLong("end_ms",if (name=="片尾" || name=="预告") Long.MAX_VALUE else -1L)
         if (start>=0 && (end==Long.MAX_VALUE || end-start in 1000L..900000L)) result.add(Segment(name,start,end))
     }
-    try {
-        val first=Services.fetch("https://api.theintrodb.org","v3/media",args+("tmdb_id" to "$id"))
+    if (Services["introApi"].isNotBlank()) try {
+        val first=Services.fetch(Services["introApi"],"v3/media",args+("tmdb_id" to "$id"))
         for ((type,name) in mapOf("intro" to "片头","recap" to "回顾","credits" to "片尾","preview" to "预告")) {
             val list=first.optJSONArray(type) ?: continue
             repeat(list.length()) { add(name,list.optJSONObject(it)) }
         }
     } catch (e:CancellationException) { throw e } catch (_:Exception) { /* Try the IMDb lookup below. */ }
     if (result.any { it.name=="片头" } && result.any { it.name=="片尾" }) return result
+    if (Services["segments"].isBlank()) return result
     try {
         val key=Services["key"]
-        val imdb=Services.fetch(Services["tmdb"].ifBlank { "https://api.themoviedb.org/3" },
+        val imdb=Services.fetch(Services["tmdb"],
             "tv/$id/external_ids", if (key.length<60) mapOf("api_key" to key) else emptyMap(),
             if (key.length>=60) key else "").optString("imdb_id")
         if (!imdb.matches(Regex("tt[0-9]+"))) return result
-        val other=Services.fetch("https://api.introdb.app","segments",args+("imdb_id" to imdb))
+        val other=Services.fetch(Services["segments"],"segments",args+("imdb_id" to imdb))
         for ((type,name) in mapOf("intro" to "片头","recap" to "回顾","outro" to "片尾")) {
             val segment=other.optJSONObject(type) ?: continue
             if (segment.optDouble("confidence",0.0)<0.5 && segment.optInt("submission_count")<2) continue

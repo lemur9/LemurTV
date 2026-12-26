@@ -1,12 +1,12 @@
 package io.github.lemur9.lemurtv
 
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.*
@@ -16,137 +16,145 @@ import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.json.JSONObject
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
-private val sections = linkedMapOf(
-    "账户与设备" to emptyList(),
-    "豆瓣与图片" to listOf("dataRoute","douban","imageRoute","image"),
-    "TMDB 与 Bangumi" to listOf("tmdb","key","bgm","bgmRoute","bgmImage"),
-    "播放与跳过" to listOf("decoder","buffer","proxy","ads","intro","season"),
-    "弹幕服务" to listOf("dan","token"),
-    "缓存与广告指纹" to emptyList()
-)
-private val labels = mapOf(
-    "dataRoute" to "豆瓣数据源", "douban" to "自定义 MoonTV 根地址 · 留空用本站",
-    "imageRoute" to "豆瓣图片源", "image" to "自定义图片根地址",
-    "tmdb" to "TMDB 反代 · 默认 api.themoviedb.org/3", "key" to "TMDB API Key 或读取令牌",
-    "bgm" to "Bangumi API 反代 · 留空使用官方接口", "bgmRoute" to "Bangumi 图片源与详情补图",
-    "bgmImage" to "Bangumi 自定义图片反代", "decoder" to "ExoPlayer 解码优先级",
-    "buffer" to "点播预加载", "proxy" to "M3U8 代理 · 完整播放链接将发给此地址（支持 {url}）",
-    "ads" to "直接移除已标记广告", "intro" to "在线片头片尾 · 需 TMDB 密钥，向 IntroDB 发送影片 ID",
-    "season" to "未标明季数时使用第几季 · 1–99，默认 1",
-    "dan" to "弹幕服务地址 · 留空用本站", "token" to "danmu_api 路径令牌",
-)
-private val choices = mapOf(
-    "dataRoute" to listOf("本站或自定义","直连","Zwei","腾讯云","阿里云"),
-    "imageRoute" to listOf("自动或自定义","直连","本站代理","官方 CDN","腾讯云","阿里云"),
-    "bgmRoute" to listOf("关闭","直连","本站代理","自定义反代","腾讯云","阿里云","Shinya"),
-    "decoder" to listOf("系统","硬解","软解"), "buffer" to listOf("默认","智能","低内存"),
-    "ads" to listOf("开启","关闭"), "intro" to listOf("关闭","开启"),
-)
-private val defaults = mapOf(
-    "season" to "1", "key" to "未设置", "token" to "未设置", "proxy" to "关闭",
-    "dan" to "本站", "douban" to "本站", "tmdb" to "官方接口", "bgm" to "官方接口"
-)
-private val ranges = mapOf("season" to 1..99)
-private val urls = setOf("douban","image","tmdb","bgm","bgmImage","proxy","dan")
+private fun homeSettings(): List<String> {
+    val route = Services["dataRoute"].ifBlank { "关闭" }
+    val image = Services["imageRoute"].ifBlank { "直连" }
+    return listOf(route, when (route) {
+        "原生接口" -> Services["direct"]
+        "兼容接口" -> Services["douban"]
+        else -> ""
+    },image,when (image) {
+        "自定义" -> Services["image"]
+        "指定 CDN","封面替换" -> Services["cdn"]
+        else -> ""
+    },Services["referer"])
+}
 
 @Composable
 internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val ads = remember { context.getSharedPreferences("hls-ads",0) }
-    val fields = remember { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
-    val options = remember {
+    val remote = (androidx.compose.ui.platform.LocalContext.current as MainActivity).remote
+    val fields = remember(remote.revision) { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
+    val options = remember(remote.revision) {
         mutableStateMapOf<String,String>().apply {
-            choices.forEach { (key,list) -> put(key,Services[key].takeIf { it in list } ?: list.first()) }
-            put("ads",if (ads.getBoolean("enabled",true)) "开启" else "关闭")
+            choices.forEach { (key,list) ->
+                val old = Services[key]
+                put(key, if (key == "buffer" && old == "低内存") "低" else old.takeIf { it in list } ?: list.first())
+            }
         }
     }
     val scope = rememberCoroutineScope()
-    val first = remember { FocusRequester() }
+    val menus = remember { sections.keys.associateWith { FocusRequester() } }
+    val first = menus.values.first()
     val content = remember { FocusRequester() }
     var page by remember { mutableStateOf(sections.keys.first()) }
     var message by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    BackHandler { if (!saving) back() }
-    Column(Modifier.fillMaxSize().padding(76.dp,48.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
+    var inside by remember { mutableStateOf(false) }
+    val seconds = fields.getValue("seekSeconds").text.toString().toIntOrNull()?.takeIf { it in 1..300 } ?: 10
+    val initialHome = remember { homeSettings() }
+    val writes = remember { kotlinx.coroutines.sync.Mutex() }
+    var queued by remember { mutableIntStateOf(0) }
+    var status by remember(remote.revision) { mutableStateOf(if (remote.revision > 0 && page=="手机配置") "手机配置已生效" else "") }
+    fun update(key: String, value: String) {
+        fun render(v: String) {
+            if (key in choices) options[key] = v.ifBlank { choices.getValue(key).first() }
+            else fields.getValue(key).edit { replace(0,length,v) }
+        }
+        render(value)
+        queued++
+        status = "保存中…"
+        scope.launch {
+            writes.withLock {
+                try {
+                    withContext(Dispatchers.IO + NonCancellable) { Services.update(key,value) }
+                    if (queued == 1) status = "已保存"
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    render(Services[key])
+                    status = "保存失败，已恢复"
+                } finally { queued-- }
+            }
+        }
+    }
+    BackHandler {
+        if (inside) menus.getValue(page).requestFocus()
+        else if (queued == 0) {
+            val reload = initialHome != homeSettings()
+            back()
+            if (reload && !catalog.preview) {
+                search.reset()
+                account.retry()
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(80.dp,32.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Label("设置",44,bold=true,modifier=Modifier.weight(1f))
-            Label("LemurTV",26,Mint,true)
+            Label("设置",38,bold=true,modifier=Modifier.weight(1f))
+            Label(status.ifEmpty { "LemurTV" },23,if (status.isNotEmpty()) Mint else Muted,true)
         }
         Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(54.dp)) {
-            Column(Modifier.width(340.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                sections.keys.forEachIndexed { i,name ->
-                    SettingRow(name,modifier=Modifier.fillMaxWidth().then(if (i==0) Modifier.focusRequester(first) else Modifier)
-                        .onFocusChanged { if (it.isFocused) page=name },section=true,current=page==name) { content.requestFocus() }
+            Column(Modifier.width(312.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                sections.keys.forEach { name ->
+                    SettingRow(name,modifier=Modifier.fillMaxWidth().focusRequester(menus.getValue(name))
+                        .focusProperties { right = content; left = FocusRequester.Cancel }
+                        .onFocusChanged { if (it.isFocused) { page=name; message="" } },section=true,current=page==name) { content.requestFocus() }
                 }
             }
             key(page) {
-                Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff111e25),RoundedCornerShape(22.dp))
-                    .padding(32.dp).verticalScroll(rememberScrollState()).focusRequester(content),
+                Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff101b24),RoundedCornerShape(22.dp))
+                    .padding(32.dp).verticalScroll(rememberScrollState()).focusRequester(content)
+                    .onFocusChanged { inside = it.hasFocus }.focusGroup(),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Label(page,29,bold=true,modifier=Modifier.padding(bottom=8.dp))
+                    ShelfTitle(page,29)
                     when (page) {
+                        "手机配置" -> PhoneSettings(remote)
                         "账户与设备" -> DeviceSettings(account,catalog)
-                        "缓存与广告指纹" -> CacheSettings(search,ads) { message=it }
+                        "清理缓存" -> CacheSettings(search) { message=it }
                         else -> sections.getValue(page).forEach { k ->
+                            if (!visible(k,options)) return@forEach
                             val list = choices[k]
                             val name=labels.getValue(k)
-                            if (list!=null) SettingRow(name.substringBefore(" ·"),options.getValue(k)) {
-                                options[k] = list[(list.indexOf(options[k])+1)%list.size]
-                            } else SettingInput(name,fields.getValue(k),k in setOf("key","token","proxy"),defaults[k] ?: "默认")
+                            if (list!=null) {
+                                fun change(delta:Int) {
+                                    val i = list.indexOf(options[k])
+                                    update(k,list[(i+delta+list.size)%list.size])
+                                    message = ""
+                                }
+                                SettingRow(name,display(k,options.getValue(k),seconds),Modifier.onPreviewKeyEvent { e ->
+                                    if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) false
+                                    else {
+                                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0)
+                                            change(if(e.key == Key.DirectionLeft) -1 else 1)
+                                        true
+                                    }
+                                },arrow=false) { change(1) }
+                            } else SettingInput(name,fields.getValue(k),k in setOf("key","token","proxy"),defaults[k] ?: "未设置", numeric = k in ranges,
+                                validate = { validateInput(k,it.trim()) }) { raw ->
+                                val value = if (k in urls && k!="proxy") raw.trim().trimEnd('/') else raw.trim()
+                                if (value != fields.getValue(k).text.toString()) update(k,value)
+                            }
                         }
                     }
                 }
             }
         }
-        Row(horizontalArrangement=Arrangement.spacedBy(22.dp)) {
-            Action(if (saving) "保存中…" else "保存设置") {
-                if (saving) return@Action
-                val values = fields.mapValues { (k,f) ->
-                    val raw=f.text.toString().trim()
-                    if (k in urls && k!="proxy") raw.trimEnd('/') else raw
-                } + options
-                val bad = values.keys.firstOrNull { k ->
-                    val v=values.getValue(k)
-                    v.isNotEmpty() && when (k) {
-                        in urls -> v.toHttpUrlOrNull()?.let { !it.isHttps || it.username!="" || it.password!="" ||
-                            (k!="proxy" && it.query!=null) || it.fragment!=null ||
-                            (k=="proxy" && v.contains("{url}") && !v.substringAfter("://").substringAfter("/", "").contains("{url}") && !it.query.orEmpty().contains("{url}")) } ?: true
-                        in ranges -> v.toIntOrNull() !in ranges.getValue(k)
-                        "token" -> v=="." || v==".."
-                        else -> false
-                    }
-                }
-                if (bad!=null) { message="请检查 · "+labels[bad]; return@Action }
-                if (values["bgmRoute"]=="自定义反代" && values["bgmImage"].isNullOrBlank()) {
-                    message="请填写 Bangumi 自定义图片反代"; return@Action
-                }
-                saving=true
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) { Services.save(JSONObject(values).apply {
-                            // Preserve legacy style defaults until each value is edited in the player.
-                            for (key in listOf("size","alpha","travel","area","lanes","density","overlap","offset","mode","block")) {
-                                if (Services[key].isNotEmpty()) put(key, Services[key])
-                            }
-                        }) }
-                        ads.edit().putBoolean("enabled",values["ads"]=="开启").apply()
-                        search.reset()
-                        back()
-                        if (!catalog.preview) account.retry()
-                    } catch (e: CancellationException) { throw e }
-                    catch (_:Exception) { message="设置保存失败" }
-                    finally { saving=false }
-                }
-            }
+        Row(Modifier.fillMaxWidth().padding(start=366.dp).height(40.dp)) {
             Label(message.ifBlank {
                 when (page) {
-                    "播放与跳过" -> "在线跳过需 TMDB 密钥，会向 IntroDB 发送影片 ID"
-                    "TMDB 与 Bangumi","弹幕服务","豆瓣与图片" -> "仅填写可信 HTTPS 地址，密钥将发给对应服务"
-                    "缓存与广告指纹" -> "清理操作立即生效"
-                    else -> "确认键修改选项，保存后生效"
+                    "视频缓冲" -> when (options["buffer"]) {
+                        "低" -> "提前加载 15 秒，保留已播画面 15 秒"
+                        "高" -> "提前加载 60 秒，保留已播画面 40 秒"
+                        "超高" -> "提前加载 120 秒，保留已播画面 60 秒"
+                        "自定义" -> ""
+                        "智能" -> "设备内存较小时会减少缓冲"
+                        else -> "提前加载 30 秒，保留已播画面 30 秒"
+                    }
+                    "片头与片尾" -> if (options["intro"]=="开启") "需要在影片资料中配置 TMDB，识别服务将收到影片编号" else ""
+                    "影片资料","弹幕","片单与海报","动漫与放送" -> "仅填写可信的 HTTPS 地址，留空不连接"
+                    "清理缓存" -> "不会删除观看历史或收藏"
+                    else -> ""
                 }
             },20,if (message.isBlank()) Muted else Mint,modifier=Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
         }
@@ -163,17 +171,12 @@ private fun DeviceSettings(account: Account,catalog: Catalog) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Label(if (catalog.preview) "离线预览" else account.scope.substringAfter('|'),36,Mint,true)
             Label("${android.os.Build.MODEL}     ·     LemurTV  v$version",21,Muted)
-            if (!catalog.preview) Label("登录实例    ${account.address}",22)
+            if (!catalog.preview) Label("媒体服务    ${account.address}",22)
             val address=remember { lanAddress() }
             Label("局域网 IP    ${address ?: "未连接"}",23)
-            if (address!=null) SettingRow("Web 遥控器",if (remote.link.isEmpty()) "仅限可信局域网" else "关闭") {
-                if (remote.link.isEmpty()) remote.start(address) else remote.stop()
-            }
-            if (remote.message.isNotEmpty()) Label(remote.message,20,Mint)
         }
-        if (remote.link.isNotEmpty()) ScanCode(remote.link)
     }
-    if (catalog.missing.isNotEmpty()) Label("加载失败：${catalog.missing.joinToString()}",22)
+    if (catalog.missing.isNotEmpty()) FailureNotice("暂不可用 · ${catalog.missing.joinToString()}")
     if (account.error.isNotEmpty()) Label(account.error,22)
     if (!catalog.preview) SettingRow("刷新首页") { account.retry() }
     var confirm by remember { mutableStateOf(false) }
@@ -188,32 +191,46 @@ private fun lanAddress() = runCatching {
 }.getOrNull()
 
 @Composable
-private fun CacheSettings(search: SearchState,ads: android.content.SharedPreferences,report: (String)->Unit) {
+private fun CacheSettings(search: SearchState,report: (String)->Unit) {
     val loader=loaderKey.current
     val scope=rememberCoroutineScope()
-    var marks by remember { mutableStateOf(ads.getStringSet("marks",null).orEmpty().sorted()) }
-    var confirm by remember { mutableStateOf("") }
-    SettingRow("清空图片缓存 · 豆瓣、TMDB 与 Bangumi") {
+    SettingRow("清理海报和背景图") {
         scope.launch {
             loader?.memoryCache?.clear()
             withContext(Dispatchers.IO) { loader?.diskCache?.clear() }
             report("图片缓存已清空")
         }
     }
-    SettingRow("清空 TMDB 与 Bangumi 匹配缓存") { Services.artwork.evictAll(); report("匹配缓存已清空") }
-    SettingRow("清空搜索结果 · 保留搜索历史") { search.reset(); report("搜索缓存已清空") }
-    SettingRow("清空弹幕缓存 · 保留手动匹配与校准") {
+    SettingRow("清理影片匹配结果") { Services.artwork.evictAll(); report("匹配缓存已清空") }
+    SettingRow("清理搜索结果") { search.reset(); report("搜索缓存已清空") }
+    SettingRow("清理已加载的弹幕") {
         io.github.lemur9.lemurtv.player.commentCache.evictAll()
         report("弹幕缓存已清空")
     }
-    Label("本机广告指纹   ·   ${marks.size} 条",22,Mint)
-    marks.forEachIndexed { i,mark ->
-        SettingRow(if (confirm==mark) "确认删除这条指纹？" else "删除   #${i+1}    ${mark.take(16)}…") {
-            if (confirm==mark) {
-                marks=marks-mark
-                ads.edit().putStringSet("marks",marks.toSet()).apply()
-                confirm=""
-            } else confirm=mark
+}
+
+@Composable
+private fun PhoneSettings(remote: WebRemote) {
+    val address = remember { lanAddress() }
+    DisposableEffect(remote) {
+        remote.configOpen = true
+        onDispose { remote.configOpen = false }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            Label("手机配置与遥控", 32, bold = true)
+            Label("手机和电视需连接同一个可信局域网", 22, Muted)
+            SettingRow(if (remote.link.isEmpty()) "显示二维码" else "关闭连接", arrow = true) {
+                if (remote.link.isNotEmpty()) remote.stop()
+                else if (address != null) remote.start(address)
+            }
+            if (address == null) Label("未连接局域网", 21, Muted)
+            if (remote.message.isNotEmpty()) Label(remote.message, 21, Mint)
+            if (remote.link.isNotEmpty()) {
+                Label("离开此页后，仅保留遥控功能", 21, Muted)
+                Label("切到后台或 30 分钟后断开", 21, Muted)
+            }
         }
+        if (remote.link.isNotEmpty()) ScanCode(remote.link)
     }
 }

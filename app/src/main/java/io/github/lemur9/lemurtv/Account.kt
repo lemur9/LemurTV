@@ -85,29 +85,26 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         scope = "${client.server}|${session.account}"
         val owner = scope
         if (sync == null) {
-            sync = HistorySync(getApplication(), owner, client, viewModelScope) { recent, full ->
+            sync = HistorySync(getApplication(), owner, client, viewModelScope,
+                { if (api === client) sessionExpired() }) { recent ->
                 val current = catalog
                 if (api === client && current != null) {
-                    val rows = current.rows.toMutableMap()
-                    rows["继续观看"] = if (full) recent else (recent + rows["继续观看"].orEmpty())
-                        .sortedByDescending { it.savedAt }
-                        .distinctBy { it.titleKey() to it.year() }.take(50)
-                    catalog = current.copy(rows = rows)
+                    catalog = current.copy(rows = current.rows + ("继续观看" to recent))
                 }
             }
         }
+        val library = checkNotNull(sync)
+        library.history.restore()
         val cached = withContext(Dispatchers.IO) { cache.read(owner) }
         var first = true
-        val previous = catalog?.rows?.get("继续观看").orEmpty()
-        val fresh = HomeRepository(client).load(cached) update@{ rows, missing, historyArrived ->
-            if (api !== client) return@update
-            val existing = catalog?.rows?.get("继续观看").orEmpty()
-            val recent = when {
-                !historyArrived || "继续观看" in missing -> existing
-                existing == previous && sync?.hasPending() != true -> rows["继续观看"].orEmpty()
-                else -> (existing + rows["继续观看"].orEmpty()).sortedByDescending { it.savedAt }
-                    .distinctBy { it.titleKey() to it.year() }.take(50)
+        val fresh = HomeRepository(client).load(cached, {
+            withContext(Dispatchers.Main.immediate) {
+                library.history.refresh()
+                library.history.films
             }
+        }) update@{ rows, missing, _ ->
+            if (api !== client) return@update
+            val recent = library.history.films
             val updated = Catalog(rows + ("继续观看" to recent), missing)
             if (updated.all.isNotEmpty()) {
                 catalog = updated
@@ -119,8 +116,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
             }
         }
         android.util.Log.i("LemurHome","finished=${android.os.SystemClock.elapsedRealtime()-started}ms rows=${fresh.size}")
-        if (first) error = "暂未加载到片单，请检查站点后重试"
-        if (sync?.hasPending() == true) sync?.refresh()
+        if (first) catalog = Catalog(emptyMap())
         if (fresh.keys.any { it != "继续观看" }) withContext(Dispatchers.IO) {
             runCatching { cache.save(owner, fresh) }
         }

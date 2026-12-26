@@ -86,7 +86,7 @@ internal fun Login(account: Account) {
             Image(painterResource(R.drawable.lemur), null, Modifier.width(192.dp))
             Label("LemurTV", 62, Mint, true)
             Spacer(Modifier.height(20.dp))
-            Label("连接你的 MoonTVPlus 站点", 24, Muted)
+            Label("连接媒体服务", 24, Muted)
         }
         Column(Modifier.width(760.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             when {
@@ -97,7 +97,7 @@ internal fun Login(account: Account) {
                 }
                 account.busy -> Label(if (account.connected) "正在加载首页…" else "正在连接…", 32, Mint)
                 account.connected -> {
-                    Label(account.error, 25)
+                    FailureNotice(account.error)
                     Row {
                         Action("重新加载", Modifier.focusRequester(initial)) { account.retry() }
                         Action("退出登录") { account.signOut() }
@@ -108,7 +108,7 @@ internal fun Login(account: Account) {
                     Field("服务地址  https://", address, KeyboardType.Uri, Modifier.focusRequester(initial))
                     Field("用户名", user, KeyboardType.Text)
                     Field("密码", password, KeyboardType.Password, Modifier.focusProperties { down = submit })
-                    if (account.error.isNotEmpty()) Label(account.error, 22, Color(0xffffb19e))
+                    if (account.error.isNotEmpty()) FailureNotice(account.error)
                     Row {
                         Action("登录", Modifier.focusRequester(submit)) {
                             account.address = address.text.toString()
@@ -122,7 +122,7 @@ internal fun Login(account: Account) {
                         }
                         Action("离线预览", compact = true) { account.preview() }
                     }
-                    Label("扫码只需填写服务地址。登录后可在设置中退出。", 21, Muted)
+                    Label("支持 MoonTVPlus 兼容接口", 21, Muted)
                 }
             }
         }

@@ -1,7 +1,7 @@
 package io.github.lemur9.lemurtv
 
 import androidx.activity.compose.BackHandler
-import io.github.lemur9.lemurtv.data.titleKey
+import io.github.lemur9.lemurtv.data.*
 import io.github.lemur9.lemurtv.data.year
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -22,12 +22,14 @@ internal fun LemurApp(account: Account) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Night)) {
         val scale = minOf(constraints.maxWidth / 1600f, constraints.maxHeight / 900f)
         CompositionLocalProvider(LocalDensity provides Density(scale), LocalBringIntoViewSpec provides EdgeScroll) {
-            val catalog = account.catalog
-            if (catalog == null || account.busy) {
-                Login(account)
-            } else key(account.scope) {
-                if (catalog.preview) WithPreviewArt { Browse(account, catalog) }
-                else PosterProvider { Browse(account, catalog) }
+            AppExitGuard {
+                val catalog = account.catalog
+                if (catalog == null || account.busy) {
+                    Login(account)
+                } else key(account.scope) {
+                    if (catalog.preview) WithPreviewArt { Browse(account, catalog) }
+                    else PosterProvider(account.searchService()?.api) { Browse(account, catalog) }
+                }
             }
         }
     }
@@ -48,15 +50,17 @@ private fun Browse(account: Account, catalog: Catalog) {
         java.security.MessageDigest.getInstance("SHA-256").digest(bucket.toByteArray()), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE
     ), 0)
     val search = remember { SearchState(account.searchService(), local, scope, account::sessionExpired) }
-    val library = remember(favorites, catalog) {
-        (catalog.all.filter { it.id in favorites } + savedCards(local, favorites)).distinctBy { it.id }
-    }
-    fun toggle(film: Film) {
-        favorites = if (film.id in favorites) favorites - film.id else favorites + film.id
-        if (!catalog.preview) saveCard(local, film, film.id in favorites)
+    val sync = account.sync
+    val library = sync?.favorites?.films ?: catalog.all.filter { it.id in favorites }
+    val savedKeys = remember(library) { library.map { it.libraryKey() }.toSet() }
+    fun saved(item: Film) = if (sync == null) item.id in favorites else item.libraryKey() in savedKeys
+    fun toggle(item: Film, source: Source? = null) {
+        if (sync != null) return sync.toggle(item, source)
+        favorites = if (item.id in favorites) favorites - item.id else favorites + item.id
         prefs.edit().putStringSet(bucket, favorites).apply()
     }
     var page by rememberSaveable { mutableStateOf("首页") }
+    var returnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var film by remember { mutableStateOf<Film?>(null) }
     val holder = rememberSaveableStateHolder()
     fun back() {
@@ -67,17 +71,36 @@ private fun Browse(account: Account, catalog: Catalog) {
                 search.input.edit { replace(0, length, "") }
                 holder.removeState("搜索")
             }
+            returnTab = page.takeIf { it == "搜索" || it == "设置" }
             page = "首页"
         }
     }
     BackHandler(film != null || page != "首页", ::back)
     val owner = LocalContext.current as androidx.lifecycle.LifecycleOwner
-    LaunchedEffect(film == null, account.sync) {
-        val history = account.sync ?: return@LaunchedEffect
-        if (film == null) while (true) {
-            kotlinx.coroutines.delay(30000)
-            if (owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) history.refresh()
+    DisposableEffect(owner, account.sync) {
+        val sync = account.sync
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) sync?.history?.request()
         }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(film == null, account.sync, page) {
+        val sync = account.sync ?: return@LaunchedEffect
+        if (film == null) {
+            var cycle = 0
+            while (true) {
+                kotlinx.coroutines.delay(15000)
+                if (owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    if (++cycle % 2 == 0) sync.refresh() else sync.history.request()
+                }
+            }
+        }
+    }
+    val discovery = remember(page, search.service) {
+        if (page in io.github.lemur9.lemurtv.data.channels) search.service?.let {
+            DiscoveryState(page, it.api, account::sessionExpired)
+        } else null
     }
     val target = film
     if (target != null) {
@@ -85,23 +108,27 @@ private fun Browse(account: Account, catalog: Catalog) {
             it.id == target.id || (it.titleKey() == target.titleKey() &&
                 it.year().isNotEmpty() && it.year() == target.year())
         }
-        Detail(target, record, account.sync, search, local, target.id in favorites, { toggle(target) },
+        Detail(target, record, account.sync, search, local, saved(target), { toggle(target, it) },
             account::sessionExpired)
     } else holder.SaveableStateProvider(page) {
         when (page) {
-            "首页" -> Home(catalog, favorites, ::toggle, { page = it }, { film = it })
+            "首页" -> Home(catalog, returnTab, { returnTab = null }, account::retry, ::saved, { toggle(it) }, { page = it }, { film = it })
+            "我的", "全部记录" -> Profile(account, page == "全部记录", library,
+                catalog.rows["继续观看"].orEmpty(), { page = it }, { film = it }) { removed ->
+                    favorites = favorites - removed.map { it.id }.toSet()
+                    prefs.edit().putStringSet(bucket, favorites).apply()
+                }
             "搜索" -> SearchPage(search, catalog, { film = it })
             "设置" -> SettingsCenter(account, catalog, search, ::back)
-            else -> Library(catalog, page, library, { film = it })
+            else -> if (discovery != null) DiscoveryScreen(discovery, { page = it }, { film = it })
+            else Library(catalog, page, { film = it })
         }
     }
 }
 
 @Composable
-private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (Film) -> Unit) {
+private fun Library(catalog: Catalog, page: String, open: (Film) -> Unit) {
     val items = when (page) {
-        "我的" -> library
-        "全部记录" -> catalog.rows["继续观看"].orEmpty()
         "纪录片" -> catalog.rows["纪录片"].orEmpty()
         else -> catalog.rows["热门$page"].orEmpty()
     }
@@ -111,18 +138,18 @@ private fun Library(catalog: Catalog, page: String, library: List<Film>, open: (
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(80.dp),
         verticalArrangement = Arrangement.spacedBy(36.dp)) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Label(if (page == "我的") "我的收藏" else page, 42, bold = true)
+            Label(page, 42, bold = true)
             Spacer(Modifier.width(24.dp))
             Label("共 ${items.size} 部", 22, Muted)
         }
         if (items.isEmpty()) {
-            EmptyState(if (page == "我的") "暂无收藏，可在首页或详情页按收藏添加" else "此栏目尚未接入内容")
+            EmptyState("此栏目尚未接入内容")
         }
         items.chunked(5).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 row.forEach { film ->
                     val focus = if (film == selected) Modifier.focusRequester(first) else Modifier
-                    FilmCard(film, page == "全部记录", focus.onFocusChanged {
+                    FilmCard(film, false, focus.onFocusChanged {
                         if (it.isFocused) last = film.id
                     }) { open(film) }
                 }

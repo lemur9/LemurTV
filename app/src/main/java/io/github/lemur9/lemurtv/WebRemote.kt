@@ -4,13 +4,17 @@ import android.view.KeyEvent
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import java.net.*
+import org.json.JSONObject
 import kotlinx.coroutines.*
 
-/** Local, opt-in and restricted to navigation while this activity is foreground. */
+/** Local opt-in remote. Configuration is available only on the pairing screen. */
 internal class WebRemote(private val activity:MainActivity) {
     var link by mutableStateOf("")
         private set
     var message by mutableStateOf("")
+        private set
+    @Volatile var configOpen = false
+    var revision by mutableIntStateOf(0)
         private set
     private var job: Job?=null
     private val keys=mapOf("up" to 19,"down" to 20,"left" to 21,"right" to 22,
@@ -30,15 +34,17 @@ internal class WebRemote(private val activity:MainActivity) {
             try {
                 withTimeout(30*60*1000L) {
                     withContext(Dispatchers.IO) {
-                        val token=java.util.UUID.randomUUID().toString()
+                        val session=RemoteSession()
+                        val page=activity.assets.open("phone.html").bufferedReader().use { it.readText() }
+                            .replace("/*BUNDLE*/",activity.assets.open("phone-aes.js").bufferedReader().use { it.readText() })
                         val host=InetAddress.getByName(address)
                         require(host.isSiteLocalAddress)
                         ServerSocket(0,4,host).use { server ->
                             server.soTimeout=800
                             val origin="http://$address:${server.localPort}"
                             withContext(Dispatchers.Main) {
-                                link="$origin/#$token"
-                                message="仅限可信局域网，30 分钟后或退到后台时关闭"
+                                link="$origin/#${session.fragment}"
+                                message="等待手机扫码"
                             }
                             while (isActive) {
                                 try {
@@ -54,25 +60,31 @@ internal class WebRemote(private val activity:MainActivity) {
                                         }
                                         val lines=header.toString().split("\r\n")
                                         if (!lines.any { it.equals("Host: "+origin.removePrefix("http://"),true) }) return@use
-                                        val request=lines.first()
-                                        val body=if (request=="GET / HTTP/1.1") page else {
-                                            if (!request.startsWith("POST /") || "Origin: $origin" !in lines ||
-                                                lines.none { it.substringBefore(":").equals("X-Remote",true) && it.substringAfter(":").trim()==token }) return@use
-                                            val code=keys[request.removePrefix("POST /").substringBefore(" ")] ?: return@use
-                                            withContext(Dispatchers.Main) {
-                                                if (activity.hasWindowFocus() && link.endsWith(token)) {
-                                                    if (code==4) activity.onBackPressedDispatcher.onBackPressed()
-                                                    else {
-                                                        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,code))
-                                                        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,code))
-                                                    }
-                                                }
-                                            }
-                                            "OK"
+                                        val html = lines.first()=="GET / HTTP/1.1"
+                                        val body = if (html) page.toByteArray() else {
+                                            if (lines.first()!="POST /rpc HTTP/1.1" ||
+                                                lines.none { it.equals("Origin: $origin",true) } ||
+                                                lines.none { it.equals("Content-Type: application/octet-stream",true) }) return@use
+                                            val size = lines.singleOrNull { it.startsWith("Content-Length:",true) }
+                                                ?.substringAfter(':')?.trim()?.toIntOrNull() ?: return@use
+                                            if (size !in 28..65536) return@use
+                                            val bytes = ByteArray(size)
+                                            java.io.DataInputStream(reader).readFully(bytes)
+                                            val input = try { session.read(bytes) } catch (_:Exception) { return@use }
+                                            ensureActive()
+                                            val result = try { handle(input) }
+                                            catch (e:CancellationException) { throw e }
+                                            catch (_:IllegalArgumentException) { JSONObject().put("error","请检查填写的地址或数值") }
+                                            catch (_:Exception) { JSONObject().put("error","操作失败，请重试") }
+                                            session.reply(bytes,result)
                                         }
-                                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\n"+
-                                            "Content-Type: text/html; charset=utf-8\r\nX-Frame-Options: DENY\r\n"+
-                                            "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"+body).toByteArray())
+                                        val type = if (html) "text/html; charset=utf-8" else "application/octet-stream"
+                                        val out = socket.getOutputStream()
+                                        out.write(("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\n"+
+                                            "Content-Type: $type\r\nX-Frame-Options: DENY\r\n"+
+                                            "Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\r\n"+
+                                            "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n").toByteArray())
+                                        out.write(body)
                                     }
                                 } catch (_:java.io.IOException) { ensureActive() }
                             }
@@ -85,15 +97,38 @@ internal class WebRemote(private val activity:MainActivity) {
         }
     }
 
-    private val page="""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>LemurTV</title><style>body{background:#101b23;color:#54dac8;text-align:center;font:18px sans-serif}
-        main{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10vh auto;max-width:490px}
-        button{border:0;border-radius:16px;background:#253845;color:white;height:15vh;font-size:21px}
-        button:active,#select{background:#54dac8;color:#101b23}</style>
-        <h2>LemurTV</h2><main><span></span><button id=up>↑</button><span></span>
-        <button id=left>←</button><button id=select>确认</button><button id=right>→</button>
-        <span></span><button id=down>↓</button><span></span>
-        <button id=back>返回</button><button id=play>播放/暂停</button><button id=menu>菜单</button></main>
-        <script>for(const b of document.querySelectorAll('button')) b.onclick=()=>fetch('/'+b.id,
-        {method:'POST',headers:{'X-Remote':location.hash.slice(1)}}).catch(()=>document.querySelector('h2').textContent='请重新扫码')</script>"""
+    private suspend fun handle(input: JSONObject): JSONObject {
+        val op = input.getString("op")
+        val key = keys[op]
+        val allowed = withContext(Dispatchers.Main) {
+            if (!activity.hasWindowFocus() || link.isBlank()) false
+            else if (key != null) {
+                if (key==4) activity.onBackPressedDispatcher.onBackPressed()
+                else {
+                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,key))
+                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,key))
+                }
+                true
+            } else configOpen
+        }
+        if (!allowed) return JSONObject().put("error","请在电视上打开设置 → 手机配置")
+        if (key != null) return JSONObject().put("ok",true)
+        currentCoroutineContext().ensureActive()
+        return when (op) {
+            "form" -> {
+                withContext(Dispatchers.Main) { message="手机已连接" }
+                RemoteSettings.form()
+            }
+            "test" -> RemoteSettings.test(input.getString("key"),input.getString("value"))
+            "save" -> {
+                val result = RemoteSettings.save(input.getJSONObject("values"))
+                if (result.optBoolean("ok")) withContext(Dispatchers.Main) {
+                    revision++
+                    message="已保存到电视"
+                }
+                result
+            }
+            else -> JSONObject().put("error","不支持的操作")
+        }
+    }
 }

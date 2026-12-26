@@ -1,6 +1,8 @@
 package io.github.lemur9.lemurtv
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,20 +39,23 @@ internal fun Label(
 @Composable
 internal fun Action(
     label: String, modifier: Modifier = Modifier, compact: Boolean = false,
-    selected: Boolean = false, keycap: Boolean = false, onClick: () -> Unit
+    selected: Boolean = false, keycap: Boolean = false, watched: Boolean = false, finished: Boolean = false, onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(13.dp)
+    val scale = animateFloatAsState(if (focused) 1.045f else 1f, tween(130), label = "buttonFocus")
+    val shape = RoundedCornerShape(if (keycap) 13.dp else 17.dp)
     Box(
         modifier.onFocusChanged { focused = it.isFocused }
-            .padding(7.dp).clip(shape)
+            .padding(7.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value }.clip(shape)
             .background(when {
                 focused -> Mint
-                keycap -> Color(0xff202931)
+                selected && keycap -> Mint.copy(.16f)
+                selected && compact -> Mint.copy(.10f)
+                keycap -> Color(0xff192630)
                 compact -> Color.Transparent
                 else -> Color.White.copy(alpha = .12f)
             })
-            .clickable(onClick = onClick)
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .height(if (compact) 54.dp else 65.dp)
             .padding(horizontal = if (compact) 14.dp else 28.dp),
         contentAlignment = Alignment.Center
@@ -60,6 +65,15 @@ internal fun Action(
             selected -> Mint
             else -> Color(0xffedf3f5)
         }, focused || selected || !compact)
+        if (watched) WatchedDot(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = 7.dp), finished)
+    }
+}
+
+@Composable
+internal fun WatchedDot(modifier: Modifier, finished: Boolean) {
+    Box(modifier.size(11.dp).background(Night, androidx.compose.foundation.shape.CircleShape)
+        .padding(1.5.dp).background(Color(0xff52ff99), androidx.compose.foundation.shape.CircleShape)) {
+        if (!finished) Box(Modifier.fillMaxSize().padding(2.dp).background(Night, androidx.compose.foundation.shape.CircleShape))
     }
 }
 
@@ -90,27 +104,47 @@ internal fun Artwork(film: Film, modifier: Modifier) {
 }
 
 @Composable
+internal fun RatingBadge(rating: String, modifier: Modifier) {
+    if ((rating.toDoubleOrNull() ?: 0.0) <= 0) return
+    Label("★ $rating", 18, Color(0xffffdc87), true, modifier.padding(10.dp)
+        .background(Night.copy(.86f), RoundedCornerShape(8.dp)).padding(9.dp, 4.dp))
+}
+
+@Composable
 internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, open: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val zoom by animateFloatAsState(if (focused) 1.04f else 1f)
+    val zoom = animateFloatAsState(if (focused) 1.035f else 1f, tween(135), label = "cardFocus")
     Column(
-        modifier.width(270.dp).graphicsLayer { scaleX = zoom; scaleY = zoom }
-            .onFocusChanged { focused = it.isFocused }.clickable(onClick = open)
+        modifier.width(270.dp).graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }
+            .onFocusChanged { focused = it.isFocused }.clickable(remember { MutableInteractionSource() }, indication = null, onClick = open)
     ) {
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.fillMaxWidth().height(150.dp).clip(shape)
-            .border(4.dp, if (focused) Mint else Color.Transparent, shape)) {
+            .border(3.dp, if (focused) Mint else Color.Transparent, shape)) {
             Artwork(film, Modifier.fillMaxSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                .48f to Color.Transparent, 1f to Color.Black.copy(if (resume) .68f else .38f))))
+            if (!resume) RatingBadge(film.rating, Modifier.align(Alignment.TopEnd))
             if (resume) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.dp).background(Color.White.copy(.32f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress).background(Mint))
+                Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 13.dp, vertical = 11.dp)
+                    .fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(.34f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress.coerceIn(0f, 1f)).background(Mint))
                 }
             }
         }
         Spacer(Modifier.height(13.dp))
-        Label(film.name, 23, if (focused) Mint else Color.White, true)
+        Label(film.name, 24, if (focused) Mint else Color.White, true)
         Spacer(Modifier.height(6.dp))
-        Label(if (film.resultHint.isNotBlank()) film.resultHint else if (resume) film.watched else if (film.rating.isBlank()) film.info else "★ ${film.rating}   ${film.info.substringBefore("    ·")}", 20, Muted)
+        Label(if (film.resultHint.isNotBlank()) film.resultHint else if (resume) film.watched else film.info, 20, Muted)
+    }
+}
+
+@Composable
+internal fun ShelfTitle(text: String, size: Int = 30) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(5.dp, 24.dp).background(Mint, RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(15.dp))
+        Label(text, size, bold = true)
     }
 }
 

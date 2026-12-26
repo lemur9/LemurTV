@@ -27,8 +27,43 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(16, TimeUnit.SECONDS).build()
 
+    private val covers = object : android.util.LruCache<String,ByteArray>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+
+    // Only the site's own image endpoint sees its cookie. Never follow a redirect or
+    // pass the authenticated request to Coil, even when a poster URL came from the site.
+    suspend fun calendarCover(image: HttpUrl): ByteArray? {
+        if (!image.isHttps || image.host != "lain.bgm.tv" || image.port != 443 ||
+            image.username.isNotEmpty() || image.password.isNotEmpty() || image.query != null ||
+            !image.encodedPath.startsWith("/pic/cover/")) return null
+        val url = image.toString()
+        covers.get(url)?.let { return it }
+        val auth = session?.takeIf { it.server == server } ?: return null
+        val endpoint = root.newBuilder().addPathSegments("api/image-proxy").addQueryParameter("url",url).build()
+        val req = Request.Builder().url(endpoint).header("Cookie","auth=${auth.cookie}").build()
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = cont.resume(null)
+                override fun onResponse(call: Call, response: Response) {
+                    val bytes = try {
+                        response.use {
+                            val body = it.body
+                            if (!it.isSuccessful || body.contentType()?.type != "image" ||
+                                body.source().request(3L*1024*1024)) null else body.bytes()
+                        }
+                    } catch (_: IOException) { null }
+                    if (bytes != null) covers.put(url,bytes)
+                    cont.resume(bytes)
+                }
+            })
+        }
+    }
+
     private suspend fun request(path: String, args: Map<String, String> = emptyMap(),
-                                post: JSONObject? = null, auth: Session? = null, event: ((JSONObject) -> Unit)? = null): Reply {
+                                post: JSONObject? = null, delete: Boolean = false, auth: Session? = null, event: ((JSONObject) -> Unit)? = null): Reply {
         val url = root.newBuilder().addPathSegments("api/$path").apply {
             args.forEach { (name, value) -> addQueryParameter(name, value) }
         }.build()
@@ -37,7 +72,8 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                 check(auth.server == server)
                 header("Cookie", "auth=${auth.cookie}")
             }
-            if (post != null) post(post.toString().toRequestBody("application/json".toMediaType()))
+            if (delete) delete()
+            else if (post != null) post(post.toString().toRequestBody("application/json".toMediaType()))
         }.build()
         return suspendCancellableCoroutine { cont ->
             val call = client.newCall(req)
@@ -59,7 +95,10 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                                 }
                                 throw ApiFailure(reason, it.code)
                             }
-                            val json = if (path == "searchhistory") {
+                            val json = if (path == "bangumi/schedule" || path == "bangumi/calendar") {
+                                val raw = it.body.string().trimStart()
+                                if (raw.startsWith("[")) JSONObject().put("items",org.json.JSONArray(raw)) else JSONObject(raw)
+                            } else if (path == "searchhistory") {
                                 JSONObject().put("items", org.json.JSONArray(it.body.string()))
                             } else if (event == null) JSONObject(it.body.string()) else {
                                 if (it.body.contentType()?.subtype != "event-stream") {
@@ -136,20 +175,26 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         throw ApiFailure("二维码已过期，请重新生成")
     }
 
-    suspend fun saveRecord(key: String, record: JSONObject) {
-        val body = JSONObject().put("key", key).put("record", record)
-        val reply = authorized("playrecords", emptyMap(), null, body)
-        if (!reply.optBoolean("success")) throw ApiFailure("进度未保存")
+    suspend fun writeLibrary(path: String, key: String, value: JSONObject?) {
+        require(path == "playrecords" || path == "favorites")
+        require(key.isNotBlank() && '+' in key)
+        val reply = if (value == null) {
+            authorized(path, mapOf("key" to key), null, null, delete = true)
+        } else {
+            val field = if (path == "favorites") "favorite" else "record"
+            authorized(path, emptyMap(), null, JSONObject().put("key", key).put(field, value))
+        }
+        if (!reply.optBoolean("success")) throw ApiFailure("同步失败")
     }
 
     suspend fun get(path: String, args: Map<String, String> = emptyMap(),
                     event: ((JSONObject) -> Unit)? = null): JSONObject = authorized(path, args, event, null)
 
     private suspend fun authorized(path: String, args: Map<String, String>,
-                                   event: ((JSONObject) -> Unit)?, body: JSONObject?): JSONObject {
+                                   event: ((JSONObject) -> Unit)?, body: JSONObject?, delete: Boolean = false): JSONObject {
         val original = session ?: throw Expired()
         try {
-            return request(path, args, post = body, auth = original, event = event).json
+            return request(path, args, post = body, delete = delete, auth = original, event = event).json
         } catch (e: ApiFailure) {
             if (e.status != 401) throw e
         }
@@ -161,7 +206,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
                     accept(reply, original.account)
                 }
             }
-            return request(path, args, post = body, auth = session ?: throw Expired(), event = event).json
+            return request(path, args, post = body, delete = delete, auth = session ?: throw Expired(), event = event).json
         } catch (e: ApiFailure) {
             if (e.status in listOf(401, 403)) throw Expired()
             throw e

@@ -17,23 +17,30 @@ import io.github.lemur9.lemurtv.data.*
 @Composable
 internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, comments: Boolean) {
     val film = p.source.film
+    val shown = p.preview.target ?: p.position
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        0f to Color.Black.copy(.8f), .23f to Color.Transparent,
-        .55f to Color.Transparent, 1f to Color.Black.copy(.96f)
+        0f to Color.Black.copy(.74f), .21f to Color.Transparent,
+        .59f to Color.Transparent, .86f to Color.Black.copy(.69f), 1f to Color.Black.copy(.94f)
     )).padding(74.dp, 50.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(film.name.withoutYear(film.year()), 38, bold = true, modifier = Modifier.widthIn(max = 860.dp))
             Spacer(Modifier.width(24.dp))
             Label(p.source.episodes[p.episode - 1], 25, Color.White.copy(.82f), modifier = Modifier.weight(1f))
-            Label(p.source.name, 22, Color.White.copy(.76f), modifier = Modifier.widthIn(max = 310.dp))
+            Label(p.source.name, 21, Color.White.copy(.88f), modifier = Modifier.widthIn(max = 310.dp)
+                .background(Color.Black.copy(.4f), CircleShape).padding(horizontal = 18.dp, vertical = 8.dp))
         }
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(clock(p.position), 25, bold = true)
+            Label(clock(shown), 25, bold = true)
             if (p.duration > 0) Label("   /   ${clock(p.duration)}", 22, Color.White.copy(.7f))
             if (p.loading && p.error.isEmpty()) BufferIndicator(Modifier.padding(start = 18.dp))
             Spacer(Modifier.weight(1f))
-            Label(if (seeking) "←   10 秒   →" else p.syncStatus, 20, Color.White.copy(.73f))
+            val ahead = (p.buffered - p.position).coerceAtLeast(0) / 1000
+            if (p.preview.target != null) {
+                val seconds = p.preview.delta / 1000
+                Label((if (seconds > 0) "+" else "") + "$seconds 秒", 23, Mint, true)
+            } else if (p.syncStatus.contains("待同步")) Label(p.syncStatus, 20, Muted)
+            else if (ahead > 0) Label("已缓冲 ${ahead} 秒", 20, Muted)
         }
         Canvas(Modifier.fillMaxWidth().height(44.dp)) {
             val width = if (seeking) 8.dp.toPx() else 5.dp.toPx()
@@ -42,9 +49,13 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
             }
             line(size.width,Color.White.copy(.23f))
             if (p.duration > 0) {
-                val x = size.width * (p.position.toFloat()/p.duration).coerceIn(0f,1f)
-                line(size.width * (p.buffered.toFloat()/p.duration).coerceIn(0f,1f),Color.White.copy(.35f))
-                line(x,Mint)
+                val x = size.width * (shown.toFloat()/p.duration).coerceIn(0f,1f)
+                val unit = size.width / p.duration.toFloat()
+                val start = (unit * p.position).coerceIn(0f, size.width)
+                val ahead = (unit * p.buffered).coerceIn(start, size.width)
+                if (ahead > start) drawLine(Color.White.copy(.66f), Offset(start, center.y),
+                    Offset(ahead, center.y), width, StrokeCap.Round)
+                line(start,Mint)
                 drawCircle(if (seeking) Color.White else Mint, if (seeking) 13.dp.toPx() else 8.dp.toPx(), Offset(x,center.y))
             }
         }
@@ -55,8 +66,8 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
                 if (title == "选集") Spacer(Modifier.weight(1f))
                 val active = !seeking && p.selected == index
                 val ink = if (active) Night else Color.White
-                Row(Modifier.height(68.dp).background(if (active) Mint else Color.Transparent, CircleShape)
-                    .padding(horizontal = if (commands.size > 7) 16.dp else 26.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(68.dp).background(if (active) Mint else Color.White.copy(.09f), CircleShape)
+                    .padding(horizontal = 26.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (index == 0 || title == "下一集") {
                         Canvas(Modifier.size(24.dp)) {
                             val u = size.width / 24
@@ -69,7 +80,7 @@ internal fun PlaybackBar(p: Playback, commands: List<String>, seeking: Boolean, 
                         }
                         Spacer(Modifier.width(13.dp))
                     }
-                    Label(title,25,ink,active)
+                    Label(title,24,ink,active)
                     if (title == "弹幕" && comments) {
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.size(9.dp).background(if (active) Night else Mint,CircleShape))

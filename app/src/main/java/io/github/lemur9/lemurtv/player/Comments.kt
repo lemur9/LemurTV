@@ -1,8 +1,15 @@
 package io.github.lemur9.lemurtv.player
 
 import android.graphics.Paint
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
@@ -11,7 +18,7 @@ import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-internal data class Line(val ms: Long, val text: String, val lane: Int)
+internal data class Line(val ms: Long, val text: String, val lane: Int, val pixels: Float = 0f)
 private fun JSONObject.entries(key: String): List<JSONObject> {
     val a = optJSONArray(key) ?: return emptyList()
     return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
@@ -32,6 +39,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     val offsetLabel get() = secondsLabel(offset)
     var revision by mutableIntStateOf(0)
     var status by mutableStateOf("")
+    var notice by mutableStateOf("")
     fun adjust(ms:Int) {
         offset=ms.coerceIn(-86400000,86400000)
         prefs.edit().putInt("delay$key",offset).apply()
@@ -49,7 +57,11 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     private suspend fun query(name: String, key: String, value: String, path: String): JSONObject {
         val args = mapOf(key to value)
         android.util.Log.i("LemurPlayback","comments request $name direct=${root.isNotBlank()}")
-        return if (root.isEmpty()) api.get("danmaku/$name",args)
+        if (root.isBlank()) throw ApiFailure("未设置弹幕地址")
+        return if (Services["danMode"] == "兼容接口") {
+            if (root == api.server) api.get("danmaku/$name",args)
+            else Services.fetch(root,"api/danmaku/$name",args)
+        }
         else {
             val token = Services["token"]
             val prefix = if (token.isEmpty()) "" else android.net.Uri.encode(token) + "/"
@@ -129,7 +141,11 @@ private fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
     return raw.mapNotNull { (t,s) ->
         if (blocked.any { s.contains(it,true) }) return@mapNotNull null
         val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
-        val lane = free.indices.filter { free[it]<=t && (!avoid || last[it]+safe<=t) }.minByOrNull { free[it] } ?: -1
+        var lane = -1
+        for (i in free.indices) {
+            if (free[i] > t || (avoid && last[i] + safe > t)) continue
+            if (lane < 0 || free[i] < free[lane]) lane = i
+        }
         if (lane < 0) null else {
             free[lane] = t+maxOf(interval,safe)
             last[lane]=t
@@ -148,28 +164,28 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     }
     val font = style["size"].toIntOrNull() ?: 26
     val lanes = minOf(style["lanes"].toIntOrNull() ?: 5,(height/(1.35f*font)).toInt().coerceAtLeast(1))
-    DisposableEffect(track) { onDispose { if (p.notice.contains("弹幕")) p.notice="" } }
+    DisposableEffect(track) { onDispose { track.notice = "" } }
     val episode = p.episode
     val automatic = style["mode"] != "手动"
     var raw by remember(track,track.revision,automatic) { mutableStateOf(emptyList<Line>()) }
     val manual=track.selected
     LaunchedEffect(track,track.revision,automatic) {
         track.status = "正在匹配弹幕…"
-        p.notice = track.status
+        track.notice = track.status
         try {
             raw = withContext(Dispatchers.Default) { track.load(automatic,manual) }
             android.util.Log.i("LemurPlayback", "comments=${raw.size} episode=$episode")
-            p.notice = if (raw.isEmpty()) "暂无弹幕，请在弹幕面板手动匹配" else "已加载 ${raw.size} 条弹幕"
+            track.notice = if (raw.isEmpty()) "暂无弹幕" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             val reason = (e as? ApiFailure)?.reason ?: e.javaClass.simpleName
             android.util.Log.w("LemurPlayback","comments failed $reason")
-            p.notice = "弹幕加载失败 · $reason"
+            track.notice = "弹幕加载失败 · $reason"
         }
-        track.status=p.notice
-        val message = p.notice
+        track.status=track.notice
+        val message = track.notice
         delay(3200)
-        if (message == p.notice) p.notice = ""
+        if (message == track.notice) track.notice = ""
     }
     if (raw.isEmpty()) return
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -182,48 +198,110 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     val densityMode = style["density"]
     val blocked = style["block"]
     val avoid = style["overlap"] != "关闭"
-    val lines by produceState(emptyList<Line>(), raw, lanes, travel, densityMode, blocked, avoid, font) {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.density
+    val lines by produceState(emptyList<Line>(), raw, lanes, travel, densityMode, blocked, avoid, font, scale) {
         value = withContext(Dispatchers.Default) {
-            arrange(raw,lanes,travel/1000,densityMode,blocked,avoid,font)
+            val measure = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                isFakeBoldText = true
+                textSize = font * scale
+            }
+            arrange(raw,lanes,travel/1000,densityMode,blocked,avoid,font).map {
+                ensureActive()
+                it.copy(pixels = measure.measureText(it.text))
+            }
         }
     }
-    val widths = remember(lines, font, androidx.compose.ui.platform.LocalDensity.current.density) {
-        FloatArray(lines.size)
-    }
-    var time by remember { mutableLongStateOf(p.position) }
-    LaunchedEffect(p.engine, p.playing, p.speed, if (p.playing) null else p.position) {
-        time = p.engine.currentPosition
-        if (!p.playing) return@LaunchedEffect
+    var time by remember { mutableDoubleStateOf(p.position.toDouble()) }
+    LaunchedEffect(p.engine, p.playing, p.speed, lines, offset, travel, if (p.playing) null else p.position) {
+        time = p.engine.currentPosition.toDouble()
+        if (!p.playing || lines.isEmpty()) return@LaunchedEffect
         var previous = withFrameNanos { it }
-        var estimate = p.engine.currentPosition.toDouble()
         var sampled = previous
+        var estimate = p.engine.currentPosition.toDouble()
+        var correction = 0.0
         while (isActive) {
+            val cursor = estimate.toLong() - offset
+            val idx = lines.binarySearchBy(cursor) { it.ms }
+            val upcoming = if (idx < 0) -idx - 1 else idx
+            if (idx < 0 && (upcoming == 0 || lines[upcoming - 1].ms + travel < cursor)) {
+                val gap = lines.getOrNull(upcoming)?.ms?.minus(cursor) ?: Long.MAX_VALUE
+                if (gap > 240) {
+                    delay(minOf(350L, ((gap - 120) / p.speed).toLong()))
+                    estimate = p.engine.currentPosition.toDouble()
+                    time = estimate
+                    sampled = withFrameNanos { it }
+                    previous = sampled
+                    correction = 0.0
+                    continue
+                }
+            }
             val frame = withFrameNanos { it }
-            estimate += (frame - previous) / 1_000_000.0 * p.speed
+            val elapsed = (frame - previous) / 1_000_000.0
             previous = frame
+            estimate += elapsed * p.speed * (1.0 + correction)
             if (frame - sampled >= 100_000_000L) {
                 val error = p.engine.currentPosition - estimate
-                estimate += if (kotlin.math.abs(error) > 200) error else error * 0.12
+                if (kotlin.math.abs(error) > 180) {
+                    estimate += error
+                    correction = 0.0
+                } else {
+                    correction = (error / 900.0).coerceIn(-.04, .04)
+                }
                 sampled = frame
             }
-            time = estimate.toLong()
+            time = estimate
         }
     }
-    Canvas(Modifier.fillMaxSize()) {
-        val now = p.original(time)-offset
+    // Rasterize text and shadows once off the render path. Keep only a short window in memory.
+    val glyphs = remember(lines, font, scale, alpha) {
+        object : android.util.LruCache<String, Bitmap>(6 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+        }
+    }
+    val filter = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    val top = remember(font, scale) { Paint(paint).apply { textSize = font * scale }.fontMetrics.top }
+    LaunchedEffect(glyphs, offset, travel) {
+        val brush = Paint(paint).apply {
+            textSize = font * scale
+            color = android.graphics.Color.WHITE
+            this.alpha = alpha
+        }
+        snapshotFlow { (time.toLong() - offset) / 1000 }.distinctUntilChanged().collectLatest { second ->
+            withContext(Dispatchers.Default) {
+                val from = second * 1000 - travel
+                val begin = lines.binarySearchBy(from) { it.ms }
+                for (i in (if (begin < 0) -begin-1 else begin) until lines.size) {
+                    ensureActive()
+                    val line = lines[i]
+                    if (line.ms > second * 1000 + 2200) break
+                    if (glyphs.get(line.text) != null || line.pixels !in 1f..2048f) continue
+                    val bitmap = Bitmap.createBitmap(line.pixels.toInt() + 14,
+                        (brush.fontMetrics.bottom - brush.fontMetrics.top).toInt() + 14, Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(bitmap).drawText(line.text, 6f, 6f - brush.fontMetrics.top, brush)
+                    bitmap.prepareToDraw()
+                    glyphs.put(line.text, bitmap)
+                }
+            }
+        }
+    }
+    val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340 else 115) else 0
+    val drawHeight = minOf(lanes * font * 1.35f + font, (900 - reserved - if (reserved > 0) 265 else 0).toFloat())
+    Canvas(Modifier.fillMaxWidth().padding(top = reserved.dp).height(drawHeight.dp).graphicsLayer()) {
+        val now = time-offset
         paint.textSize = font*density
         paint.color = android.graphics.Color.WHITE
         paint.alpha = alpha
-        val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340f else 115f)*density else 0f
-        val begin = lines.binarySearchBy(now-travel) { it.ms }
+        val begin = lines.binarySearchBy(now.toLong()-travel) { it.ms }
+        val canvas = drawContext.canvas.nativeCanvas
         for (i in (if (begin<0) -begin-1 else begin) until lines.size) {
             val line = lines[i]
             if (line.ms > now) break
-            if (widths[i] == 0f) widths[i] = paint.measureText(line.text)
-            val x = size.width - (size.width+widths[i])*((now-line.ms)/travel.toFloat())
-            val y = reserved + (line.lane+1)*paint.textSize*1.35f
-            if (reserved > 0f && y > size.height - 265f*density) continue
-            drawContext.canvas.nativeCanvas.drawText(line.text,x,y,paint)
+            val x = size.width - (size.width+line.pixels)*((now-line.ms)/travel).toFloat()
+            val y = (line.lane+1)*paint.textSize*1.35f
+            if (y > size.height) continue
+            val bitmap = glyphs.get(line.text)
+            if (bitmap == null) canvas.drawText(line.text, x, y, paint)
+            else canvas.drawBitmap(bitmap, x - 6f, y + top - 6f, filter)
         }
     }
 }

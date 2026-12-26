@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal class HomeCache(context: Context) {
     private val store = SessionStore(context, "home-cards")
     private fun identity(scope: String) = JSONArray(listOf(scope, Services["dataRoute"], Services["douban"],
-        Services["imageRoute"], Services["image"])).toString()
+        Services["imageRoute"], Services["image"], Services["direct"], Services["cdn"], Services["referer"])).toString()
 
     fun read(scope: String): Map<String,List<Film>> = runCatching {
         val saved = store.read() ?: return emptyMap()

@@ -7,8 +7,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.*
@@ -20,7 +20,7 @@ import kotlinx.coroutines.delay
 internal val tabs = listOf("首页", "电影", "剧集", "动漫", "综艺", "我的", "搜索", "设置")
 
 @Composable
-internal fun Header(target: (String) -> Modifier, navigate: (String) -> Unit) {
+internal fun Header(target: (String) -> Modifier, active: String = "首页", navigate: (String) -> Unit) {
     var clock by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         val format = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
@@ -29,7 +29,7 @@ internal fun Header(target: (String) -> Modifier, navigate: (String) -> Unit) {
             delay(60000 - System.currentTimeMillis() % 60000)
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 76.dp).height(122.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 80.dp).height(122.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.lemur), null, Modifier.width(65.dp))
         Spacer(Modifier.width(10.dp))
@@ -37,72 +37,122 @@ internal fun Header(target: (String) -> Modifier, navigate: (String) -> Unit) {
         Label("TV", 36, Mint, true)
         Spacer(Modifier.width(52.dp))
         tabs.forEach { tab ->
-            if (tab == "搜索") {
-                Spacer(Modifier.weight(1f))
-                Canvas(Modifier.size(26.dp)) {
-                    val width = size.width
-                    drawCircle(Color.White, width * .34f, Offset(width * .4f, width * .4f), style = Stroke(width * .09f))
-                    drawLine(Color.White, Offset(width * .65f, width * .65f), Offset(width, width), width * .09f)
-                }
-            }
+            if (tab == "搜索") Spacer(Modifier.weight(1f))
             Box(contentAlignment = Alignment.BottomCenter) {
-                Action(when (tab) {
-                    "搜索" -> "搜索"
-                    "设置" -> "⚙"
-                    else -> tab
-                }, target("tab:$tab"), compact = true) { navigate(tab) }
-                if (tab == "首页") Box(Modifier.size(28.dp, 4.dp).background(Mint))
+                Action(tab, target("tab:$tab").focusProperties {
+                    up = FocusRequester.Cancel
+                    if (tab == tabs.first()) left = FocusRequester.Cancel
+                    if (tab == tabs.last()) right = FocusRequester.Cancel
+                }, compact = true) { navigate(tab) }
+                if (tab == active) Box(Modifier.size(32.dp, 4.dp).background(Mint, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
             }
         }
-        Spacer(Modifier.width(14.dp))
-        Label(clock, 25)
+        Spacer(Modifier.width(18.dp))
+        Box(Modifier.size(1.dp, 24.dp).background(Color.White.copy(.2f)))
+        Spacer(Modifier.width(24.dp))
+        Label(clock, 24, Muted)
     }
 }
 
 @Composable
-internal fun HeroText(film: Film) {
-    Text(film.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 930.dp), color = Color.White, fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.Bold, fontSize = (if (film.name.length > 9) 56 else 88).sp, lineHeight = 112.sp, letterSpacing = 7.sp)
+internal fun HeroText(film: Film, detail: Boolean = false) {
+    // Keep the carousel's text and controls aligned across title font sizes.
+    Box(
+        modifier = Modifier.height(if (detail) 108.dp else 116.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            film.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 940.dp), color = Color.White, fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold, fontSize = (if (film.name.length > 12) 48 else if (film.name.length > 8) 62 else 80).sp,
+            lineHeight = 104.sp, letterSpacing = if (film.name.length > 12) 1.sp else 2.sp
+        )
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        if (film.rating.isNotBlank()) Label("★ ${film.rating}", 23, Mint)
-        Label(film.info, 23)
+        if (film.rating.isNotBlank()) Label("★ ${film.rating}", 23, Color(0xffffdc87), true)
+        Label(film.info, 23, Color(0xffdae4ea))
 
     }
     Spacer(Modifier.height(19.dp))
-    Label(film.intro, 23, Color(0xffc2ced6), modifier = Modifier.widthIn(max = 890.dp))
+    Text(film.intro.replace('\n', ' '), color = Color(0xffc5d2d8), fontSize = 23.sp, lineHeight = 34.sp,
+        modifier = Modifier.width(915.dp).height(if (detail) 68.dp else 34.dp),
+        maxLines = if (detail) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable
 internal fun Home(
-    catalog: Catalog, favorites: Set<String>, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
+    catalog: Catalog, returnTab: String?, onTabRestored: () -> Unit, retry: () -> Unit, saved: (Film) -> Boolean, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
 ) {
     var feature by rememberSaveable { mutableIntStateOf(0) }
-    val featured = catalog.featured.ifEmpty { catalog.all.take(4) }
+    val featured = catalog.featured.ifEmpty { catalog.all.take(1) }
     if (featured.isEmpty()) {
-        Column(Modifier.padding(80.dp)) {
-            Label("暂无影片", 36, bold = true)
-            Action("设置") { navigate("设置") }
+        val settings = remember { FocusRequester() }
+        Column {
+            Header({ Modifier }) { navigate(it) }
+            Column(Modifier.padding(80.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Label("暂无影片", 36, bold = true)
+                Row {
+                    Action("设置片单", Modifier.focusRequester(settings)) { navigate("设置") }
+                    Action("搜索影片") { navigate("搜索") }
+                    Action("重新加载", onClick = retry)
+                }
+            }
         }
+        LaunchedEffect(Unit) { settings.requestFocus() }
         return
     }
     val film = featured[feature.coerceIn(featured.indices)]
-    var last by rememberSaveable { mutableStateOf("resume") }
+    var last by rememberSaveable { mutableStateOf("landing") }
     val initial = remember { FocusRequester() }
-    val banner = if (catalog.missing.isEmpty()) "" else "部分栏目加载失败 · 设置中重试"
+    val banner = if (catalog.missing.isEmpty()) "" else "部分栏目暂不可用"
     val resume = remember { FocusRequester() }
+    val landing = remember { FocusRequester() }
+    val returning = remember { FocusRequester() }
+    val homeTab = remember { FocusRequester() }
+    val numbers = remember(featured.size) { List(featured.size) { FocusRequester() } }
+    val shelves = catalog.visible.entries.toList()
+    val cards = remember(shelves.map { it.key to it.value.size }) {
+        shelves.map { shelf -> List(shelf.value.size) { FocusRequester() } }
+    }
+    val hasHistory = "继续观看" in catalog.visible
+    var waitingForHistory by remember { mutableStateOf(returnTab == null && !hasHistory && last == "landing") }
+    LaunchedEffect(hasHistory) {
+        if (hasHistory && waitingForHistory) {
+            waitingForHistory = false
+            if (last == "resume") landing.requestFocus()
+        }
+    }
+    fun land() {
+        if (!hasHistory || !landing.requestFocus()) resume.requestFocus()
+    }
+    val owner = LocalContext.current as androidx.lifecycle.LifecycleOwner
+    LaunchedEffect(featured.map { it.id }, last) {
+        if (featured.size < 2 || last == "resume" || last == "save" || last.startsWith("feature:")) return@LaunchedEffect
+        while (true) {
+            delay(6000)
+            if (owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                feature = (feature + 1) % featured.size
+            }
+        }
+    }
     val scroll = rememberScrollState()
-    androidx.activity.compose.BackHandler(last.startsWith("row") || last == "records") { resume.requestFocus() }
+    androidx.activity.compose.BackHandler(!last.startsWith("tab:")) { homeTab.requestFocus() }
     fun target(key: String): Modifier {
         val requester = if (last == key) Modifier.focusRequester(initial) else Modifier
         return requester.onFocusChanged { if (it.isFocused) last = key }
     }
-    var expanded by remember { mutableStateOf(last.startsWith("row") || last == "records") }
-    val available = catalog.visible.entries.flatMap { (title, items) -> items.map { "row:$title:${it.id}" } + if (items.size >= 5) listOf("row:$title:more") else emptyList() }
+    var expanded by remember { mutableStateOf(last.startsWith("row")) }
+    val available = catalog.visible.entries.flatMap { (title, items) -> items.map { "row:$title:${it.id}" } }
     LaunchedEffect(Unit) {
-        if ((last.startsWith("row:") && last !in available) ||
-            (last == "records" && "继续观看" !in catalog.visible) ||
-            (last.startsWith("feature:") && last.substringAfter(":").toInt() !in featured.indices)) {
+        if (returnTab != null) {
+            returning.requestFocus()
+            onTabRestored()
+        } else if (last == "featured" || last.startsWith("tab:")) {
             resume.requestFocus()
+        } else if (last == "landing" || (last.startsWith("row:") && last !in available) ||
+            last == "records" ||
+            (last.startsWith("feature:") && last.substringAfter(":").toInt() !in featured.indices)) {
+            land()
         } else if (!initial.requestFocus()) resume.requestFocus()
         withFrameNanos { }
         android.util.Log.i("LemurHome","home frame")
@@ -111,61 +161,96 @@ internal fun Home(
     LaunchedEffect(last) {
         if (!last.startsWith("row") || last.startsWith("row:${catalog.visible.keys.firstOrNull()}:")) scroll.animateScrollTo(0)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 70.dp)) {
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent {
+        waitingForHistory = false
+        false
+    }.verticalScroll(scroll).padding(bottom = 70.dp)) {
         Box(Modifier.fillMaxWidth().height(540.dp)) {
-            Artwork(film, Modifier.fillMaxSize())
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                0f to Night, .32f to Night.copy(.6f), .74f to Color.Transparent
-            )).background(Brush.verticalGradient(.48f to Color.Transparent, 1f to Night.copy(if (film.poster == null) 1f else .45f))))
+            if (film.poster != null) Poster(film.poster, Modifier.fillMaxSize(), wide = true)
+            else {
+                Artwork(film, Modifier.fillMaxSize())
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
+                    .background(Brush.verticalGradient(.48f to Color.Transparent, 1f to Night)))
+            }
             Column {
-                Header(::target) { if (it == "首页") resume.requestFocus() else navigate(it) }
+                Header({ tag ->
+                    val tab = when (tag) {
+                        "tab:首页" -> Modifier.focusRequester(homeTab)
+                        "tab:$returnTab" -> Modifier.focusRequester(returning)
+                        else -> Modifier
+                    }
+                    target(tag).then(tab).focusProperties { down = resume }
+                }) { if (it == "首页") resume.requestFocus() else {
+                    last = "featured"
+                    navigate(it)
+                } }
                 Column(Modifier.padding(start = 80.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label("今日精选    /", 23, Mint, true)
+                        Label(if (catalog.featured.isEmpty()) "上次观看" else "今日精选", 22, Mint, true)
+                        Spacer(Modifier.width(20.dp))
                         repeat(featured.size) { index ->
-                            Action("0${index + 1}", target("feature:$index"), true, index == feature) {
+                            Action("0${index + 1}", target("feature:$index").focusRequester(numbers[index]).focusProperties {
+                                up = homeTab
+                                down = resume
+                                if (index == 0) left = FocusRequester.Cancel
+                                if (index == featured.lastIndex) right = FocusRequester.Cancel
+                            }, true, index == feature.coerceIn(featured.indices)) {
                                 feature = index
                             }
                         }
                     }
                     HeroText(film.copy(intro = if (film.positionMs > 0) film.watched else film.intro))
-                    Spacer(Modifier.height(34.dp))
+                    if (film.progress > 0) Box(Modifier.width(400.dp).padding(top = 14.dp).height(4.dp)
+                        .background(Color.White.copy(.18f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress).background(Mint))
+                    }
+                    Spacer(Modifier.height(if (film.progress > 0) 16.dp else 34.dp))
                     Row(Modifier.offset(x = (-7).dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Action("▶  ${film.action}", target("resume").focusRequester(resume)) { open(film) }
-                        Action(if (film.id in favorites) "★  已收藏" else "☆  收藏", target("save")) { toggle(film) }
+                        Action("▶  ${film.action}", target("resume").focusRequester(resume).focusProperties {
+                            up = numbers.first()
+                            left = FocusRequester.Cancel
+                            down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                        }) { open(film) }
+                        Action(if (saved(film)) "★  已收藏" else "☆  收藏", target("save").focusProperties {
+                            up = numbers.first()
+                            right = FocusRequester.Cancel
+                            down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                        }) { toggle(film) }
                     }
                 }
             }
         }
-        catalog.visible.entries.take(if (expanded) Int.MAX_VALUE else 1).forEach { (title, items) ->
+        shelves.take(if (expanded) Int.MAX_VALUE else 1).forEachIndexed { row, (title, items) ->
             key(title) {
                 Column(Modifier.padding(horizontal = 80.dp)) {
                     Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Label(title, 32, bold = true)
-                        val destination = when (title) {
-                            "继续观看" -> "全部记录"
-                            "热门电影", "热门剧集", "热门综艺", "热门动漫" -> title.removePrefix("热门")
-                            "纪录片" -> title
-                            else -> null
-                        }
-                        if (destination != null && (items.size >= 5 || title == "继续观看")) {
-                            Spacer(Modifier.weight(1f))
-                            val tag = if (title == "继续观看") "records" else "row:$title:more"
-                            Action(if (title == "继续观看") "全部记录   ›" else "查看全部   ›", target(tag), true) {
-                                navigate(destination)
-                            }
-                        }
+                        ShelfTitle(title)
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                        items.forEach { item ->
-                            FilmCard(item, title == "继续观看", target("row:$title:${item.id}")) { open(item) }
+                        items.forEachIndexed { index, item ->
+                            val card = target("row:$title:${item.id}")
+                            val first = title == "继续观看" && index == 0
+                            val slot = card.focusRequester(cards[row][index])
+                                .then(if (first) Modifier.focusRequester(landing) else Modifier)
+                                .focusProperties {
+                                    if (index == 0) left = FocusRequester.Cancel
+                                    if (index == items.lastIndex) right = FocusRequester.Cancel
+                                    up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
+                                    if (expanded && row < cards.lastIndex) {
+                                        val next = cards[row + 1]
+                                        down = next[minOf(index, next.lastIndex)]
+                                    } else if (banner.isEmpty()) down = FocusRequester.Cancel
+                                }
+                            FilmCard(item, title == "继续观看", slot) { open(item) }
                         }
                     }
                     Spacer(Modifier.height(44.dp))
                 }
             }
         }
-        if (banner.isNotEmpty()) Label(banner, 19, Muted, modifier = Modifier.padding(horizontal = 80.dp))
+        if (banner.isNotEmpty()) FailureNotice(banner, Modifier.padding(horizontal = 80.dp)) {
+            Action("重新加载", compact = true) { retry() }
+        }
     }
 }

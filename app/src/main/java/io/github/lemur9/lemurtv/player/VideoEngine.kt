@@ -1,7 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
 import android.content.Context
-import kotlinx.coroutines.*
 import io.github.lemur9.lemurtv.Services
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -11,7 +10,8 @@ import android.view.ViewGroup
 import androidx.media3.common.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.ui.PlayerView
 import okhttp3.HttpUrl
 
@@ -42,16 +42,14 @@ internal interface VideoEngine {
     }
 }
 
-internal class Media3Engine(context: Context, private val events: VideoEngine.Events, private val scans: AdPreparation) :
+internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
     VideoEngine, Player.Listener {
-    private val hashes = SegmentHashes()
-    private val edited = EditedPlaylist()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var preparation: Job? = null
-    var timeline = AdIndex()
-        private set
-    private val verifier = mediaClient().build()
-    private val media = verifier.newBuilder().addInterceptor(edited).addInterceptor(hashes).build()
+    private val media = playbackClient
+    val cache = SeekCache(context, OkHttpDataSource.Factory(media).setUserAgent("LemurTV/1.0 Media3"))
+    val nextEpisode = NextEpisode(cache)
+    private var warmed = false
+    private var started = 0L
+    private var jumped = 0L
     private val decoder = Services["decoder"]
     private val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         .setMediaCodecSelector { mime, secure, tunnel ->
@@ -65,20 +63,27 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     private val player = ExoPlayer.Builder(context,renderers)
         .apply {
             val low = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
-            when (Services["buffer"]) {
-                "智能" -> setLoadControl(DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15000,if (low) 30000 else 90000,1500,3500).build())
-                "低内存" -> setLoadControl(DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(5000,15000,1200,2500).build())
+            val mode = Services["buffer"]
+            val (ahead, behind) = when (mode) {
+                "低", "低内存" -> 15 to 15
+                "高" -> 60 to 40
+                "超高" -> 120 to 60
+                "自定义" -> (Services["ahead"].toIntOrNull() ?: 50).coerceIn(5,180) to
+                    (Services["behind"].toIntOrNull() ?: 30).coerceIn(0,120)
+                "智能" -> if (low) 30 to 12 else 90 to 30
+                else -> 30 to 30
             }
+            val forward = if (low) minOf(ahead, 30) else ahead
+            val back = if (low) minOf(behind, 15) else behind
+            setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(minOf(forward, if (forward <= 15) 5 else 15)*1000, forward*1000, 750, 2500)
+                .setBackBuffer(back*1000, back > 0)
+                .build())
         }
-        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(media)
-            .setUserAgent("LemurTV/0.1 Media3")))
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
-        .build().also { it.addListener(this) }
+        .build().also { it.addListener(this); it.addAnalyticsListener(cache) }
 
-    val ads = AdMarks(context, verifier, hashes) { (player.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist }
     override val name = "ExoPlayer"
     override val currentPosition get() = player.currentPosition
     override val duration get() = player.duration
@@ -90,9 +95,9 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     private var rendered = false
     private var seeking = false
     override val diagnostics get() = listOf(
-        "广告移除  ${timeline.removedMs / 1000.0} 秒",
         "视频  ${player.videoFormat?.sampleMimeType ?: "—"}   ${player.videoFormat?.width ?: 0} × ${player.videoFormat?.height ?: 0}",
         "音频  ${player.audioFormat?.sampleMimeType ?: "—"}",
+        "磁盘命中  ${cache.readBytes / 1024} KB    缓存区间  ${cache.ranges.size} 段",
         "已渲染 ${player.videoDecoderCounters?.renderedOutputBufferCount ?: 0} 帧    再缓冲 $stalls 次    丢帧 ${player.videoDecoderCounters?.droppedBufferCount ?: 0}"
     )
     override fun view(context: Context) = PlayerView(context).also {
@@ -102,41 +107,35 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
 
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
+        started = SystemClock.elapsedRealtime()
+        jumped = 0L
         val hls = isPlaylist(url)
         val target = mediaTarget(url)
-        val item = MediaItem.Builder().setUri(target.toString()).apply {
+        val token = nextEpisode.consume(target)
+        warmed = token != null
+        val item = MediaItem.Builder().setMediaId(token ?: cache.mediaId(target)).setUri(target.toString()).apply {
             if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         stalls = 0
         rendered = false
         seeking = false
-        preparation?.cancel()
         player.stop()
         player.clearMediaItems()
-        edited.clear()
-        timeline = AdIndex()
-        ads.reset()
         player.setPlaybackSpeed(speed)
         player.playWhenReady = autoplay
         events.buffering(true)
-        val patterns = ads.patterns()
-        preparation = scope.launch {
-            if (hls && patterns.isNotEmpty()) {
-                timeline = scans.take(target, patterns, edited)
-            }
-            ensureActive()
-            player.setMediaItem(item, timeline.display(start))
-            player.prepare()
-        }
+        player.setMediaSource(cache.source(item, hls), start)
+        player.prepare()
     }
 
     override fun onRenderedFirstFrame() {
+        if (!rendered) Log.i("LemurCache", "firstFrameMs=${SystemClock.elapsedRealtime()-started} preload=${warmed && cache.readBytes > 0} diskKB=${cache.readBytes/1024}")
         rendered = true
         events.firstFrame()
     }
     override fun onPlaybackStateChanged(state: Int) {
         if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady) stalls++
-        if (state == Player.STATE_READY) seeking = false
+        if (state == Player.STATE_READY && seeking) seekReady()
         events.buffering(state == Player.STATE_BUFFERING)
         if (state == Player.STATE_ENDED) events.finished()
     }
@@ -145,16 +144,22 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun play() = player.play()
     override fun pause() = player.pause()
     override fun seekTo(ms: Long) {
+        jumped = SystemClock.elapsedRealtime()
+        Log.d("LemurCache", "seek=${player.currentPosition}->$ms aheadTo=${player.bufferedPosition} diskKB=${cache.readBytes/1024}")
         seeking = true
         player.seekTo(ms)
-        if (player.playbackState == Player.STATE_READY) seeking = false
+        if (seeking && player.playbackState == Player.STATE_READY) seekReady()
+    }
+    private fun seekReady() {
+        seeking = false
+        Log.d("LemurCache", "readyMs=${SystemClock.elapsedRealtime()-jumped} diskKB=${cache.readBytes/1024}")
     }
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {
-        scope.cancel()
-        ads.close()
+        nextEpisode.close()
+        player.removeAnalyticsListener(cache)
         player.removeListener(this)
         player.release()
-        media.dispatcher.executorService.execute { media.connectionPool.evictAll() }
+        cache.close()
     }
 }

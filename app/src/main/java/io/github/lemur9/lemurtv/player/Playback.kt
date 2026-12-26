@@ -9,10 +9,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal class Playback(
     private val context: Context, initial: Source, index: Int, resume: Long,
-    private val sync: HistorySync, private val scans: AdPreparation, private val changed: (Source, Int) -> Unit
+    private val sync: HistorySync, private val progress: EpisodeProgress, private val changed: (Source, Int) -> Unit
 ) : VideoEngine.Events {
-    var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this, scans))
+    var engine by mutableStateOf<VideoEngine>(Media3Engine(context, this))
         private set
+    val preview = SeekPreview(::seekTo)
     private var switching = false
     private var retry: Job? = null
     var source by mutableStateOf(initial)
@@ -25,6 +26,8 @@ internal class Playback(
     var error by mutableStateOf("")
     var loading by mutableStateOf(true)
     var playing by mutableStateOf(false)
+    var pauseAvailable by mutableStateOf(false)
+        private set
     var speed by mutableFloatStateOf(1f)
     var selected by mutableIntStateOf(0)
     var panel by mutableStateOf("")
@@ -33,10 +36,10 @@ internal class Playback(
     var notice by mutableStateOf("")
     var lastInput by mutableLongStateOf(android.os.SystemClock.elapsedRealtime())
     private var rendered = false
+    private var pausedSeekAt = 0L
     private var lastSaved = -1L
     private var lastWrite = 0L
     private var released = false
-    private val positions = mutableMapOf<Int, Long>()
     val syncStatus get() = sync.status
     val next get() = episode < source.episodes.size
 
@@ -50,20 +53,26 @@ internal class Playback(
         notice = ""
     }
 
-    fun original(ms: Long): Long = (engine as? Media3Engine)?.timeline?.original(ms) ?: ms
-    fun display(ms: Long): Long = (engine as? Media3Engine)?.timeline?.display(ms) ?: ms
-    fun resumePoint() = if (rendered) original(engine.currentPosition) else position
+    fun resumePoint() = if (rendered) engine.currentPosition else position
 
     fun tick() {
         if (released) return
         if (error.isEmpty()) engine.poll()
+        updatePlayAction()
 
         if (rendered && error.isEmpty()) {
             position = engine.currentPosition.coerceAtLeast(0)
             duration = engine.duration.coerceAtLeast(0)
             buffered = engine.bufferedPosition
-            if (playing && android.os.SystemClock.elapsedRealtime() - lastWrite >= 15000) save()
+            if (position > 1000 && !progress.watched(episode)) progress.save(episode, position, duration)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if ((pausedSeekAt != 0L && now >= pausedSeekAt) || (playing && now - lastWrite >= 15000)) save()
         }
+        (engine as? Media3Engine)?.nextEpisode?.update(source.urls.getOrNull(episode),
+            next && playing && !loading && error.isEmpty() && preview.target == null && duration > 0 &&
+            duration - position in 2000L..(duration / 6).coerceIn(30000L, 120000L) && position > 0 && io.github.lemur9.lemurtv.Services["prefetch"] != "关闭",
+            ((buffered - position) / speed.toDouble()).toLong(), buffered >= duration - 500,
+            progress.resume(episode + 1))
         if (playing && panel.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastInput > 4200) {
             visible = false
             selected = 0
@@ -71,14 +80,16 @@ internal class Playback(
     }
 
     fun save() {
+        pausedSeekAt = 0L
         if (!rendered || released) return
         val time = engine.currentPosition
         val total = engine.duration
         if (total <= 0 || time < 1000 || lastSaved == time / 1000) return
         lastSaved = time / 1000
         lastWrite = android.os.SystemClock.elapsedRealtime()
-        positions[episode] = original(time)
-        sync.save(source, episode, original(time), original(total))
+        val savedAt = System.currentTimeMillis()
+        progress.save(episode, time, total, savedAt)
+        sync.save(source, episode, time, total, savedAt, progress.snapshot())
     }
 
     fun switchSource(target: Source) {
@@ -88,6 +99,7 @@ internal class Playback(
     }
 
     fun load(target: Source, number: Int, start: Long, autoplay: Boolean = true) {
+        preview.cancel()
         cancelRetry()
         reveal()
         if (number !in 1..target.urls.size) {
@@ -110,12 +122,13 @@ internal class Playback(
         selected = 0
         val url = target.urls[number - 1].toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
-            error = "此线路没有可用的 HTTPS 地址，请换源"
+            error = "此线路没有可用的 HTTPS 地址"
             loading = false
             return
         }
         loading = true
         engine.load(url, position, autoplay, speed)
+        updatePlayAction()
     }
 
     private fun cancelRetry() {
@@ -137,56 +150,71 @@ internal class Playback(
             ensureActive()
             retry = null
             if (released || source !== current || episode != number || panel.isNotEmpty()) {
-                error = "请重试或手动换源"
+                error = "当前线路暂不可用"
                 return@launch
             }
             val same = refreshed?.takeIf {
                 it.key == current.key && it.group == current.group &&
                     it.episodes.getOrNull(number - 1) == current.episodes[number - 1]
             }
-            load(same ?: current, number, if (rendered) original(position) else position)
+            load(same ?: current, number, position)
         }
     }
 
     fun pause() {
         if (retry != null) {
             cancelRetry()
-            error = "请重试或手动换源"
+            error = "当前线路暂不可用"
         }
         engine.pause()
     }
 
     fun switchEngine() {
+        preview.finish()
         val old = engine
         val resume = resumePoint()
         val autoplay = old.playWhenReady || error.isNotEmpty()
         save()
         rendered = false
         old.release()
-        engine = if (old is Media3Engine) MpvEngine(context, this) else Media3Engine(context, this, scans)
+        engine = if (old is Media3Engine) MpvEngine(context, this) else Media3Engine(context, this)
         switching = true
         load(source, episode, resume, autoplay)
     }
 
     fun switchEpisode(number: Int) {
         if (number == episode) { panel = ""; return }
-        load(source, number, positions[number] ?: 0)
+        load(source, number, progress.resume(number))
+    }
+
+    private fun updatePlayAction() {
+        pauseAvailable = engine.playWhenReady && !engine.ended
     }
 
     fun toggle() {
         when {
-            error.isNotEmpty() -> load(source, episode, if (rendered) original(position) else position)
+            error.isNotEmpty() -> load(source, episode, position)
             engine.ended -> load(source, episode, 0)
             engine.playWhenReady -> engine.pause()
             else -> engine.play()
         }
+        updatePlayAction()
     }
 
-    fun seek(delta: Long) {
+    fun move(event: android.view.KeyEvent, direction: Int) {
+        if (engine is Media3Engine) preview.move(event, direction, engine, duration)
+        else seekTo(engine.currentPosition + direction * 10000L)
+    }
+
+    private fun seekTo(target: Long) {
         if (duration <= 0 || !engine.seekable) return
-        position = (engine.currentPosition + delta).coerceIn(0, (duration - 500).coerceAtLeast(0))
+        position = target.coerceIn(0, (duration - 500).coerceAtLeast(0))
         engine.seekTo(position)
-        if (!engine.playWhenReady) save()
+        buffered = engine.bufferedPosition
+        if (!engine.playWhenReady) {
+            if (engine is Media3Engine) pausedSeekAt = android.os.SystemClock.elapsedRealtime() + 450L
+            else save()
+        }
     }
 
     override fun firstFrame() {
@@ -201,13 +229,14 @@ internal class Playback(
     override fun buffering(active: Boolean) { loading = active }
 
     override fun finished() {
+        if (preview.target != null) { preview.finish(); if (!engine.ended) return }
         if (rendered) {
             save()
             if (next) {
                 val finished = episode
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     if (!released && episode == finished && engine.ended) {
-                        load(source, episode + 1, 0)
+                        switchEpisode(episode + 1)
                     }
                 }
             } else reveal()
@@ -218,25 +247,25 @@ internal class Playback(
         val isPlaying = active
         if (playing == isPlaying) return
         playing = isPlaying
-        if (!isPlaying) {
-            if (!engine.playWhenReady) save()
-            visible = true
-        }
+        // A delayed pause or buffering callback must not reopen dismissed controls.
+        if (!isPlaying && !engine.playWhenReady) save()
     }
 
     override fun failed(message: String) {
         if (released) return
+        preview.cancel()
         if (rendered && engine.currentPosition > 0) position = engine.currentPosition
         save()
         playing = false
         loading = false
-        error = "当前线路播放失败，请重试或手动换源"
+        error = "当前线路播放失败"
         Log.w("LemurPlayback", "engine=${engine.name} error=$message")
         reveal()
         if (switching) selected = 6
     }
 
     fun release() {
+        preview.finish()
         cancelRetry()
         save()
         released = true

@@ -25,3 +25,14 @@
 ## 观看历史
 
 POST /api/playrecords 提交 key 和 record，复用账号会话与单次续期。key 沿用来源加影片 ID。record 包含一基集号、集数、片名、年份、封面、来源名、搜索词、播放秒数、总秒数和保存时间。成功响应要求 success 为 true。冷启动通过 GET /api/playrecords 回读。
+
+## 分类与放送表
+
+- 热门与区域快捷入口使用 douban/categories。组合筛选使用 douban/recommends，参数包括 kind、format、category、region、year、platform、label、sort、start、limit。直连或配置的豆瓣反代分别使用 recent_hot 与 recommend。排序按综合、近期热度、时间、高分分别传默认、U、R、S。
+- 每日放送优先解析站点 bangumi/schedule 的 days、slots、items，时间按站点原值显示。也兼容 weekday.id 和 items 的星期数组。不可用时依次尝试配置的 Bangumi calendar 和站点 bangumi/calendar。无时间字段不显示时间。番剧以中文名优先，缺失时用原名搜索，不把 Bangumi 编号当作豆瓣编号。
+
+## 个人中心
+
+- 通过账号会话 GET /api/favorites 和 /api/playrecords。POST /api/favorites 使用 key 和 favorite 对象。已选线路使用来源及影片 ID，未选线路时保留目录标识。
+- 移除时向对应接口发送 DELETE，key 由 OkHttp 作为单独查询参数编码，禁止无键清空。修改成功检查 success。批量移除按键逐个提交，失败项保留重试。
+- 播放器外每 30 秒刷新，进入个人中心时刷新，也可以手动同步。按 save_time 比较待发送记录与服务端同键记录。服务端不提供跨设备原子比较写入。

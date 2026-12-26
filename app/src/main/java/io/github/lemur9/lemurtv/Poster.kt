@@ -13,15 +13,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import io.github.lemur9.lemurtv.data.MoonApi
 
+private val posterApi = staticCompositionLocalOf<MoonApi?> { null }
 internal val loaderKey = staticCompositionLocalOf<ImageLoader?> { null }
 
+@OptIn(coil3.annotation.ExperimentalCoilApi::class)
 @Composable
-internal fun PosterProvider(content: @Composable () -> Unit) {
+internal fun PosterProvider(api: MoonApi?, content: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
     val loader = remember {
         val client = OkHttpClient.Builder().followSslRedirects(false)
@@ -29,38 +42,75 @@ internal fun PosterProvider(content: @Composable () -> Unit) {
                 val url = chain.request().url
                 val request = chain.request().newBuilder()
                     .removeHeader("Cookie").removeHeader("Authorization").removeHeader("Referer")
-                if (url.host.endsWith(".doubanio.com")) request.header("Referer", "https://movie.douban.com/")
+                if (url.host.endsWith(".doubanio.com") && Services["referer"].isNotBlank()) request.header("Referer", Services["referer"] + "/")
                 chain.proceed(request.build())
             }.build()
         ImageLoader.Builder(context).components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { client }))
+            add(OkHttpNetworkFetcherFactory(callFactory = { client },
+                concurrentRequestStrategy = { coil3.network.DeDupeConcurrentRequestStrategy() }))
         }.build()
     }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
-    CompositionLocalProvider(loaderKey provides loader, content = content)
+    CompositionLocalProvider(loaderKey provides loader, posterApi provides api, content = content)
 }
 
 @Composable
-internal fun Poster(url: String, modifier: Modifier) {
+internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
+                    backdrop: String? = null, detail: Boolean = false) {
     val loader = checkNotNull(loaderKey.current)
-    val logo = painterResource(R.drawable.lemur)
-    BoxWithConstraints(modifier.background(Color(0xff132834))) {
-        val wide = maxWidth > 600.dp
-        var failed by remember(url) { mutableStateOf(url.isBlank()) }
-        if (!failed) {
-            AsyncImage(
-                model = url, contentDescription = null, imageLoader = loader,
-                modifier = Modifier.matchParentSize().alpha(if (wide) .24f else 1f),
-                contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -.25f),
-                onError = { failed = true }
-            )
+    val api = posterApi.current
+    val address = remember(url,api) {
+        val raw = url.toHttpUrlOrNull()
+        when {
+            api != null && url.startsWith(api.server + "/api/image-proxy?") ->
+                raw?.queryParameter("url")?.toHttpUrlOrNull()
+            Services["bgmRoute"] == "站点代理" -> raw
+            else -> null
+        }?.takeIf { it.host == "lain.bgm.tv" && it.encodedPath.startsWith("/pic/cover/") }
+    }
+    val model by key(url,api) {
+        produceState<Any?>(if (address == null || api == null) url else null) {
+            if (address != null && api != null) value = api.calendarCover(address) ?: address.toString()
         }
-        if (wide || failed) {
-            val art = if (wide) Modifier.align(Alignment.CenterEnd).padding(end = 230.dp, top = 84.dp)
-                .height(422.dp).width(296.dp) else Modifier.align(Alignment.Center).size(66.dp)
-            if (failed) androidx.compose.foundation.Image(logo, null, art.alpha(.52f))
-            else AsyncImage(model = url, contentDescription = null, imageLoader = loader,
-                modifier = art.clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+    }
+    val context = LocalContext.current
+    val request = remember(model, wide, context) {
+        model?.let {
+            ImageRequest.Builder(context).data(it)
+                .size(if (wide) 640 else 360, if (wide) 920 else 520)
+                .crossfade(160).build()
+        }
+    }
+    val painter = rememberAsyncImagePainter(model = request, imageLoader = loader)
+    val state by painter.state.collectAsState()
+    val loaded = state is AsyncImagePainter.State.Success
+    Box(modifier.background(Brush.linearGradient(listOf(Color(0xff19323a), Color(0xff101c27))))) {
+        if (wide) {
+            Image(painter, null, Modifier.matchParentSize().alpha(.44f), contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, -.52f))
+            if (backdrop != null && backdrop != url) {
+                val background = remember(backdrop) {
+                    ImageRequest.Builder(context).data(backdrop).size(1280, 720).crossfade(220).build()
+                }
+                AsyncImage(model = background, contentDescription = null, imageLoader = loader,
+                    modifier = Modifier.matchParentSize().alpha(.82f), contentScale = ContentScale.Crop)
+            }
+            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                0f to Night, .31f to Night.copy(.91f), .73f to Night.copy(.16f), 1f to Night.copy(.28f)))
+                .background(Brush.verticalGradient(0f to Night.copy(.64f), .42f to Color.Transparent, 1f to Night)))
+        }
+        val shape = RoundedCornerShape(17.dp)
+        val art = if (wide) Modifier.align(Alignment.CenterEnd).padding(end = 178.dp, top = if (detail) 0.dp else 78.dp)
+            .width(280.dp).height(398.dp).shadow(18.dp, shape).clip(shape)
+            .background(Color(0xff142731)).border(1.dp, Color.White.copy(.16f), shape)
+        else Modifier.matchParentSize()
+        Box(art, contentAlignment = Alignment.Center) {
+            if (!loaded) {
+                Image(painterResource(R.drawable.lemur), null, Modifier.size(if (wide) 82.dp else 52.dp)
+                    .alpha(if (state is AsyncImagePainter.State.Error) .52f else .19f))
+            }
+            if (request != null) Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(0f, if (wide) 0f else -.28f))
         }
     }
 }

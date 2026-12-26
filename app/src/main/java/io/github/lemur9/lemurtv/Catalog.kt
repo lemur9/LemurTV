@@ -15,7 +15,8 @@ internal data class Film(
     val resultHint: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    val savedAt: Long = 0
+    val savedAt: Long = 0,
+    val episodePoints: Map<Int, io.github.lemur9.lemurtv.data.EpisodePoint> = emptyMap()
 ) {
     val action get() = when {
         episode != null -> "续播第 $episode 集"
@@ -48,9 +49,15 @@ internal data class Catalog(
     val preview: Boolean = false
 ) {
     val all = rows.values.flatten().distinctBy { it.id }
-    val featured = if (preview) films.take(4) else (rows.values.mapNotNull { it.firstOrNull() } + all)
+    val featured = if (preview) films.take(4) else rows.filterKeys { it != "继续观看" }.values.let { shelves ->
+        shelves.mapNotNull { it.firstOrNull() } + shelves.flatten()
+    }
         .distinctBy { it.name to it.info }.take(4)
-    val visible = rows.filterValues { it.isNotEmpty() }.mapValues { it.value.take(5) }
+    val visible = rows.mapValues { (title, cards) ->
+        if (title != "继续观看") cards else cards.sortedWith(compareBy<Film> {
+            it.durationMs > 0 && it.durationMs - it.positionMs <= 5000
+        }.thenByDescending { it.savedAt })
+    }.entries.sortedBy { it.key != "继续观看" }.associate { it.toPair() }.filterValues { it.isNotEmpty() }.mapValues { it.value.take(5) }
 }
 
 internal val samples = Catalog(linkedMapOf(

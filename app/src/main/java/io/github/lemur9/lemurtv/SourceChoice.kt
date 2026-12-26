@@ -12,6 +12,7 @@ internal class SourceChoice(
     private val slot = prefs.getString("choiceSlot:${film.id}", null)
         ?: history?.let { prefs.getString("choiceSlot:${it.id}", null) }
         ?: film.id
+    val progress = io.github.lemur9.lemurtv.data.EpisodeProgress(prefs, slot)
     private val key = "choice:$slot"
     val selected get() = prefs.getString(key, null)
     val episode get() = prefs.getInt("episode:$key", 1)
@@ -21,6 +22,7 @@ internal class SourceChoice(
             putString("choiceSlot:${film.id}", slot)
             if (history != null && history.id.startsWith("record:")) putString("choiceSlot:${history.id}", slot)
             putString("choiceSlot:record:${source.key}", slot)
+            putString("choiceSlot:favorite:${source.key}", slot)
             putString("choiceSlot:search:${source.group}", slot)
             if (source.douban.isNotBlank()) putString("choiceSlot:douban:${source.douban}", slot)
             putString(key, source.key)
