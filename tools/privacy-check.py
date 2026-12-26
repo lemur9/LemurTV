@@ -29,6 +29,10 @@ def inspect(name, data):
     if name.endswith((".jpg", ".png", ".webp", ".jar", ".so")):
         return
     for label, pattern in patterns:
+        # APK libraries include public suffix tables and package namespaces.
+        if label == "private host" and name.startswith(("classes", "assets/")):
+            if not re.search(rb"(?i)https?://[a-z0-9.-]{1,200}[.]xyz\b", data):
+                continue
         if pattern.search(data):
             issues.add((name, label))
 
