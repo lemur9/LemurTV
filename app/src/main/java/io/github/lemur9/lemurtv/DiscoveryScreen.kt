@@ -17,28 +17,15 @@ import androidx.compose.ui.unit.dp
 import io.github.lemur9.lemurtv.data.*
 import java.time.LocalDate
 
-private val surface = Color(0xff16232d)
-
 @Composable
-private fun Chip(text: String, focused: Boolean, selected: Boolean) {
-    Box(Modifier.height(50.dp).background(when {
-        focused -> Mint
-        selected -> Mint.copy(.13f)
-        else -> surface
-    },RoundedCornerShape(13.dp)).padding(horizontal=20.dp),contentAlignment=Alignment.Center) {
-        Label(text,22,if (focused) Night else if (selected) Mint else Color.White,focused || selected)
-    }
-}
-
-@Composable
-private fun Cover(film: Film, active: Boolean, modifier: Modifier) {
+internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Boolean = false) {
     val zoom = animateFloatAsState(if (active) 1.035f else 1f, tween(135), label = "coverFocus")
     Column(modifier.graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }) {
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.fillMaxWidth().height(243.dp).clip(shape)
             .border(3.dp,if (active) Mint else Color.Transparent,shape)) {
             Artwork(film,Modifier.fillMaxSize())
-            if (film.resultHint.isNotBlank()) {
+            if (!search && film.resultHint.isNotBlank()) {
                 Label(film.resultHint,19,Night,true,Modifier.align(Alignment.BottomStart)
                     .padding(10.dp).background(Mint,RoundedCornerShape(8.dp)).padding(9.dp,3.dp))
             }
@@ -46,6 +33,7 @@ private fun Cover(film: Film, active: Boolean, modifier: Modifier) {
         }
         Spacer(Modifier.height(7.dp))
         Label(film.name,23,if (active) Mint else Color.White,active)
+        if (search && film.resultHint.isNotBlank()) Label(film.resultHint,19,Muted)
     }
 }
 

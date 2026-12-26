@@ -13,6 +13,7 @@ internal data class Film(
     val poster: String? = null,
     val searchTitle: String = name,
     val resultHint: String = "",
+    val searchSourceKeys: Set<String> = emptySet(),
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val savedAt: Long = 0,

@@ -178,3 +178,23 @@ internal fun WithPreviewArt(content: @Composable () -> Unit) {
         CompositionLocalProvider(LocalArt provides art, content = content)
     }
 }
+
+private val surface = Color(0xff16232d)
+
+@Composable
+internal fun Chip(text: String, focused: Boolean, selected: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.height(50.dp).background(when {
+        focused -> Mint
+        selected -> Mint.copy(.13f)
+        else -> surface
+    },RoundedCornerShape(13.dp)).padding(horizontal=20.dp),contentAlignment=Alignment.Center) {
+        Label(text,22,if (focused) Night else if (selected) Mint else Color.White,focused || selected)
+    }
+}
+
+@Composable
+internal fun ChipButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Chip(text, focused, false, modifier.onFocusChanged { focused = it.isFocused }
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick))
+}

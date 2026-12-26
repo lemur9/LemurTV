@@ -34,7 +34,7 @@ private fun homeSettings(): List<String> {
 }
 
 @Composable
-internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit) {
+internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit, navigate: (String) -> Unit) {
     val remote = (androidx.compose.ui.platform.LocalContext.current as MainActivity).remote
     val fields = remember(remote.revision) { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
     val options = remember(remote.revision) {
@@ -48,6 +48,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
     val scope = rememberCoroutineScope()
     val menus = remember { sections.keys.associateWith { FocusRequester() } }
     val first = menus.values.first()
+    val header = remember { FocusRequester() }
     val content = remember { FocusRequester() }
     var page by remember { mutableStateOf(sections.keys.first()) }
     var message by remember { mutableStateOf("") }
@@ -78,27 +79,29 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
             }
         }
     }
-    BackHandler {
-        if (inside) menus.getValue(page).requestFocus()
-        else if (queued == 0) {
+    fun leave(tab: String?) {
+        if (queued == 0) {
             val reload = initialHome != homeSettings()
-            back()
+            if (tab == null) back() else navigate(tab)
             if (reload && !catalog.preview) {
                 search.reset()
                 account.retry()
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(80.dp,32.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Label("设置",38,bold=true,modifier=Modifier.weight(1f))
-            Label(status.ifEmpty { "LemurTV" },23,if (status.isNotEmpty()) Mint else Muted,true)
-        }
-        Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(54.dp)) {
-            Column(Modifier.width(312.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+    BackHandler {
+        if (inside) menus.getValue(page).requestFocus() else leave(null)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header({ tag ->
+            val target = if (tag == "tab:设置") Modifier.focusRequester(header) else Modifier
+            target.focusProperties { down = menus.getValue(page) }
+        }, "设置") { if (it == "设置") menus.getValue(page).requestFocus() else leave(it) }
+        Row(Modifier.weight(1f).padding(horizontal=80.dp),horizontalArrangement=Arrangement.spacedBy(40.dp)) {
+            Column(Modifier.width(320.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 sections.keys.forEach { name ->
                     SettingRow(name,modifier=Modifier.fillMaxWidth().focusRequester(menus.getValue(name))
-                        .focusProperties { right = content; left = FocusRequester.Cancel }
+                        .focusProperties { right = content; left = FocusRequester.Cancel; if (name == sections.keys.first()) up = header }
                         .onFocusChanged { if (it.isFocused) { page=name; message="" } },section=true,current=page==name) { content.requestFocus() }
                 }
             }
@@ -107,7 +110,11 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                     .padding(32.dp).verticalScroll(rememberScrollState()).focusRequester(content)
                     .onFocusChanged { inside = it.hasFocus }.focusGroup(),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    ShelfTitle(page,29)
+                    Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        ShelfTitle(page,29)
+                        Spacer(Modifier.weight(1f))
+                        if (status.isNotEmpty()) Label(status,21,Mint)
+                    }
                     when (page) {
                         "手机配置" -> PhoneSettings(remote)
                         "账户与设备" -> DeviceSettings(account,catalog)
@@ -140,7 +147,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start=366.dp).height(40.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start=472.dp,end=80.dp).height(72.dp)) {
             Label(message.ifBlank {
                 when (page) {
                     "视频缓冲" -> when (options["buffer"]) {
@@ -185,7 +192,7 @@ private fun DeviceSettings(account: Account,catalog: Catalog) {
     }
 }
 
-private fun lanAddress() = runCatching {
+internal fun lanAddress() = runCatching {
     java.net.NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
         .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }?.hostAddress
 }.getOrNull()

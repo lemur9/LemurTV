@@ -21,7 +21,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
 @Composable
-internal fun Field(hint: String, state: TextFieldState, type: KeyboardType, target: Modifier = Modifier) {
+internal fun Field(hint: String, state: TextFieldState, type: KeyboardType, target: Modifier = Modifier, search: Boolean = false) {
     val ime = LocalSoftwareKeyboardController.current
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(editing) {
@@ -31,24 +31,26 @@ internal fun Field(hint: String, state: TextFieldState, type: KeyboardType, targ
         }
     }
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (search) 13.dp else 14.dp)
     val modifier = target.onPreviewKeyEvent { event ->
         val select = event.key == Key.DirectionCenter || event.key == Key.Enter
         if (select && event.type == KeyEventType.KeyUp) {
             if (editing) ime?.show() else editing = true
         }
         select
-    }.width(700.dp).height(82.dp).onFocusChanged {
+    }.width(700.dp).height(if (search) 50.dp else 82.dp).onFocusChanged {
             focused = it.isFocused
             if (!focused) editing = false
         }
-        .background(Color(0xff16222c), shape)
-        .border(3.dp, if (focused) Mint else Color.Transparent, shape).padding(horizontal = 24.dp)
-    val style = TextStyle(color = Color.White, fontSize = 26.sp)
+        .background(if (search) { if (focused) Mint.copy(.13f) else Color(0xff16232d) } else Color(0xff16222c), shape)
+        .border(if (search) 2.dp else 3.dp, if (focused) {
+            if (search) Mint.copy(.5f) else Mint
+        } else Color.Transparent, shape).padding(horizontal = if (search) 20.dp else 24.dp)
+    val style = TextStyle(color = Color.White, fontSize = if (search) 22.sp else 26.sp)
     val keyboard = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false, showKeyboardOnFocus = editing)
     val decoration = TextFieldDecorator { input ->
         Box(contentAlignment = Alignment.CenterStart) {
-            if (state.text.isEmpty()) Label(hint, 24, Muted)
+            if (state.text.isEmpty()) Label(hint, if (search) 22 else 24, if (search && focused) Mint else Muted)
             input()
         }
     }

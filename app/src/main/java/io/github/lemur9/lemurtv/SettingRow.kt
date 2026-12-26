@@ -23,13 +23,13 @@ internal fun SettingRow(name: String, value: String = "", modifier: Modifier = M
         current -> Mint
         else -> Color.White
     }
-    Row(modifier.fillMaxWidth().height(if (section) 64.dp else 76.dp).onFocusChanged { focused = it.isFocused }
+    Row(modifier.fillMaxWidth().height(if (section) 65.dp else 76.dp).onFocusChanged { focused = it.isFocused }
         .clip(RoundedCornerShape(14.dp)).background(when {
             focused -> Mint
             current -> Mint.copy(.1f)
             section -> Color.Transparent
             else -> Color.White.copy(.038f)
-        }).clickable(onClick = onClick).padding(horizontal = 24.dp),
+        }).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick).padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Label(name, 23, ink, focused || current, Modifier.weight(1f))
         if (!section) {

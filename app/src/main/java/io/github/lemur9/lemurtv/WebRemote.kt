@@ -16,6 +16,9 @@ internal class WebRemote(private val activity:MainActivity) {
     @Volatile var configOpen = false
     var revision by mutableIntStateOf(0)
         private set
+    var onSearch: ((String?) -> Unit)? = null
+    var searchOnly = false
+        private set
     private var job: Job?=null
     private val keys=mapOf("up" to 19,"down" to 20,"left" to 21,"right" to 22,
         "select" to 23,"back" to 4,"play" to 85,"menu" to 82)
@@ -23,12 +26,14 @@ internal class WebRemote(private val activity:MainActivity) {
     fun stop() {
         job?.cancel()
         job=null
+        searchOnly=false
         link=""
         message=""
     }
 
-    fun start(address:String) {
+    fun start(address:String, search:Boolean = false) {
         stop()
+        searchOnly=search
         message="正在启动…"
         job=activity.lifecycleScope.launch {
             try {
@@ -99,6 +104,17 @@ internal class WebRemote(private val activity:MainActivity) {
 
     private suspend fun handle(input: JSONObject): JSONObject {
         val op = input.getString("op")
+        if (op == "search" || op == "pairSearch") return withContext(Dispatchers.Main) {
+            val sink = onSearch
+            if (!activity.hasWindowFocus() || link.isBlank() || sink == null) {
+                JSONObject().put("error","请先在电视上打开搜索页")
+            } else {
+                val text = if (op == "search") input.getString("text").take(100) else null
+                sink(text)
+                JSONObject().put("ok",true)
+            }
+        }
+        if (searchOnly) return JSONObject().put("error","请重新扫码")
         val key = keys[op]
         val allowed = withContext(Dispatchers.Main) {
             if (!activity.hasWindowFocus() || link.isBlank()) false

@@ -118,8 +118,11 @@ private fun Browse(account: Account, catalog: Catalog) {
                     favorites = favorites - removed.map { it.id }.toSet()
                     prefs.edit().putStringSet(bucket, favorites).apply()
                 }
-            "搜索" -> SearchPage(search, catalog, { film = it })
-            "设置" -> SettingsCenter(account, catalog, search, ::back)
+            "搜索" -> SearchPage(search, catalog, { film = it }) { tab ->
+                back()
+                if (tab != "首页") { returnTab = null; page = tab }
+            }
+            "设置" -> SettingsCenter(account, catalog, search, ::back) { page = it }
             else -> if (discovery != null) DiscoveryScreen(discovery, { page = it }, { film = it })
             else Library(catalog, page, { film = it })
         }

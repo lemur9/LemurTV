@@ -35,7 +35,7 @@ internal data class Source(
     fun matches(target: Film): Boolean {
         if (key == target.id.removePrefix("record:")) return true
         if (target.id.startsWith("douban:") && douban.isNotEmpty()) return target.id == "douban:$douban"
-        if (target.id.startsWith("search:")) return target.id == "search:$group"
+        if (target.id.startsWith("search:")) return key in target.searchSourceKeys || target.id == "search:$group" || target.id == "search:${searchGroup()}"
         return film.titleKey() == target.titleKey() &&
             (film.year().isBlank() || target.year().isBlank() || target.year() == film.year()) &&
             !(target.info.endsWith("电影") && kind == "剧集") &&
@@ -46,27 +46,10 @@ internal data class Source(
 internal data class Results(
     val sources: List<Source> = emptyList(), val done: Int = 0, val total: Int = 0,
     val failures: Int = 0, val loading: Boolean = true, val error: String = ""
-) {
-    fun cards(query: String): List<Film> = sources.groupBy { it.group }.map { (group, choices) ->
-        val best = choices.maxBy { it.episodes.size }
-        val hint = listOf(best.film.year(), best.kind, "${choices.size} 个来源")
-            .filter(String::isNotEmpty).joinToString(" · ")
-        val plain = choices.firstOrNull { it.film.name.normalTitle() == best.film.titleKey() } ?: best
-        plain.film.copy(id = "search:$group", resultHint = hint)
-    }.sortedWith(compareByDescending<Film> { it.titleKey() == query.normalTitle() }
-        .thenByDescending { it.titleKey().startsWith(query.normalTitle()) }
-        .thenByDescending { it.year() })
-}
+)
 
 internal class VideoSearch(val api: MoonApi) {
     private val images = HomeRepository(api)
-    val searchLink get() = api.server + "/search"
-
-    suspend fun recent(): List<String> {
-        val list = api.get("searchhistory").getJSONArray("items")
-        return List(list.length()) { list.optString(it).trim() }.filter(String::isNotBlank).distinct().take(7)
-    }
-
     private fun parse(item: JSONObject): Source? {
         fun text(field: String) = item.optString(field).trim().takeUnless { it == "null" }.orEmpty()
         val source = text("source").ifEmpty { return null }

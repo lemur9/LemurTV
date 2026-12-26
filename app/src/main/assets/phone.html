@@ -17,6 +17,11 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 [hidden]{display:none!important}#msg{max-width:52%;font-size:14px}
 </style>
 <header><h1>Lemur<span>TV</span></h1><small id="status">正在连接</small></header>
+<section id="live" hidden>
+ <h2>搜索影片</h2>
+ <div class="flex"><input id="titleInput" type="search" autocomplete="off" maxlength="100" placeholder="输入片名" enterkeyhint="search"><button id="clearQuery">清空</button></div>
+ <p id="liveStatus" role="status">正在连接电视…</p>
+</section>
 <nav><button id="config" class="on">手机配置</button><button id="remote">遥控器</button></nav>
 <section id="settings">
 <p>已有密钥不会显示。检测只检查电视能否连接服务器，不验证密钥或具体接口。</p>
@@ -29,7 +34,8 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <script>/*BUNDLE*/</script>
 <script>
 const $=id=>document.getElementById(id),make=tag=>document.createElement(tag)
-const key=Uint8Array.from(atob(location.hash.slice(1).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+const liveMode=location.hash.startsWith('#search.')
+const key=Uint8Array.from(atob(location.hash.slice(liveMode?8:1).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
 history.replaceState(null,'','/')
 async function rpc(op,data={}){
  const iv=crypto.getRandomValues(new Uint8Array(12));iv[0]=0
@@ -114,5 +120,30 @@ function tab(config){
 }
 $('config').onclick=()=>tab(true);$('remote').onclick=()=>tab(false)
 for(const b of $('pad').querySelectorAll('button'))b.onclick=()=>rpc(b.id).then(()=>$('status').textContent='电视已连接').catch(()=>$('status').textContent='请重新扫码')
-load().catch(e=>{$('status').textContent='未连接';error(e)})
+if(liveMode){
+ document.querySelector('nav').hidden=true;$('settings').hidden=true;$('live').hidden=false
+ document.title='LemurTV · 搜索'
+ const box=$('titleInput'),note=$('liveStatus')
+ let composing=false,seq=0,queue=Promise.resolve()
+ function send(value){
+  const current=++seq
+  queue=queue.then(async()=>{
+   if(current!==seq)return
+   try{
+    if(value===null)await rpc('pairSearch')
+    else await rpc('search',{text:value})
+    if(current===seq){
+     $('status').textContent='电视已连接'
+     note.textContent=value===null?'输入后在电视上查看结果':value.trim()?'已同步到电视':'已清空'
+    }
+   }catch(e){$('status').textContent='未连接';note.textContent='请在电视搜索页重新扫码'}
+  })
+ }
+ box.oncompositionstart=()=>{composing=true}
+ box.oncompositionend=()=>{composing=false;send(box.value)}
+ box.oninput=e=>{if(!composing&&!e.isComposing)send(box.value)}
+ box.onkeydown=e=>{if(e.key==='Enter'&&!composing&&!e.isComposing){e.preventDefault();send(box.value);box.blur()}}
+ $('clearQuery').onclick=()=>{box.value='';send('');box.focus()}
+ send(null)
+}else load().catch(e=>{$('status').textContent='未连接';error(e)})
 </script></html>

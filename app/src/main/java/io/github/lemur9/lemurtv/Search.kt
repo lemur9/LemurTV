@@ -1,10 +1,11 @@
 package io.github.lemur9.lemurtv
 
 import android.content.SharedPreferences
-import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.input.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,68 +41,58 @@ internal class SearchState(
         results = Results(loading = false)
     }
 
-    fun submit(value: String) {
+    fun submit(value: String, live: Boolean = false) {
         val name = value.trim().take(100)
-        if (name.isBlank()) return
         reset()
-        input.setTextAndPlaceCursorAtEnd(name)
+        if (name.isBlank()) return
+        if (!live) input.setTextAndPlaceCursorAtEnd(name)
         query = name
-        history = (listOf(name) + history).distinct().take(12)
-        prefs.edit().putString("recent", JSONArray(history).toString()).apply()
+        if (!live) record(name)
         if (service == null) return
         results = Results()
         job = scope.launch {
             try {
-                service.find(name).collect { results = it }
+                if (live) delay(350)
+                service.find(name).collect {
+                    if (isActive && query == name) results = it
+                }
             } catch (_: Expired) {
                 expired()
             }
         }
     }
-}
-
-private fun initialIndex(names: List<String>): Map<String, String> {
-    if (Build.VERSION.SDK_INT < 29) return emptyMap()
-    val latin = runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }
-        .getOrNull() ?: return emptyMap()
-    return names.associateWith { name ->
-        latin.transliterate(name).split(' ').mapNotNull { it.firstOrNull() }.joinToString("").uppercase()
+    fun record(name: String) {
+        if (name.isBlank()) return
+        history = (listOf(name) + history).distinct().take(12)
+        prefs.edit().putString("recent", JSONArray(history).toString()).apply()
     }
 }
 
 @Composable
-internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Unit) {
+internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Unit, navigate: (String) -> Unit) {
     val initial = remember { FocusRequester() }
     var last by rememberSaveable { mutableStateOf("") }
-    val typed = state.input.text.toString().trim()
+    val typed = state.input.text.toString().trim().take(100)
     val active = typed.isNotEmpty() && typed == state.query
     val result = state.results
-    val names = remember(state.history, catalog) { (state.history + catalog.all.map { it.name }).distinct() }
-    val initials by produceState(emptyMap<String, String>(), names) {
-        value = withContext(Dispatchers.Default) { initialIndex(names) }
-    }
     val recommendations = remember(catalog) {
-        catalog.rows.filterKeys { it != "继续观看" }.values.flatMap { it.take(2) }
-            .distinctBy { it.id }.take(6)
+        catalog.rows.filterKeys { it != "继续观看" }.values.flatMap { it.take(3) }
+            .distinctBy { it.id }.take(14)
     }
-    val suggestions = names.filter { typed.isEmpty() || it.contains(typed, true) ||
-        initials[it]?.contains(typed, true) == true }.take(7)
-    var exact by rememberSaveable(typed) { mutableStateOf(false) }
-    val allCards = remember(active, result, typed) {
+    val cards = remember(active, result, typed) {
         when {
             !active -> emptyList()
-            catalog.preview -> catalog.all.filter { it.name.contains(typed, true) }
-            else -> result.cards(typed)
+            catalog.preview -> catalog.all.filter { it.name.containsQuery(typed) }
+            else -> result.ranked(typed)
         }
     }
-    val cards = if (exact) allCards.filter { it.titleKey() == typed.normalTitle() } else allCards
-    var page by rememberSaveable(typed, exact) { mutableIntStateOf(0) }
+    var page by rememberSaveable(typed) { mutableIntStateOf(0) }
     val lastIndex = cards.indexOfFirst { it.id == last }
-    val currentPage = if (lastIndex >= 0) lastIndex / 6 else page.coerceAtMost(((cards.size - 1) / 6).coerceAtLeast(0))
-    val visible = cards.drop(currentPage * 6).take(6)
+    val currentPage = if (lastIndex >= 0) lastIndex / 14 else page.coerceAtMost(((cards.size - 1) / 14).coerceAtLeast(0))
+    val visible = cards.drop(currentPage * 14).take(14)
     val restore = visible.any { it.id == last } ||
         (typed.isEmpty() && recommendations.any { it.id == last })
-    val targets = remember { List(6) { FocusRequester() } }
+    val targets = remember { List(14) { FocusRequester() } }
     val firstCard = targets.first()
     var pending by remember { mutableStateOf("") }
     LaunchedEffect(currentPage, pending, cards) {
@@ -111,103 +102,115 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
             pending = ""
         }
     }
-    val filter = remember { FocusRequester() }
     val suggested = remember { FocusRequester() }
     val input = remember { FocusRequester() }
     var phone by remember { mutableStateOf(false) }
-    if (phone && state.service != null) {
-        PhoneSearch(state.service, state.expired, { phone = false }) { name ->
+    val remote = (LocalContext.current as MainActivity).remote
+    val phoneButton = remember { FocusRequester() }
+    DisposableEffect(remote) {
+        remote.onSearch = { value ->
             phone = false
-            last = ""
-            page = 0
-            state.submit(name)
+            if (value != null) {
+                last = ""
+                input.requestFocus()
+                state.input.setTextAndPlaceCursorAtEnd(value)
+            } else phoneButton.requestFocus()
+        }
+        onDispose {
+            remote.onSearch = null
+            if (remote.searchOnly) remote.stop()
         }
     }
+    BackHandler(phone) {
+        phone = false
+        if (remote.searchOnly) remote.stop()
+        phoneButton.requestFocus()
+    }
+    val clearButton = remember { FocusRequester() }
+    val header = remember { FocusRequester() }
     val fieldTarget = Modifier.focusRequester(input).onPreviewKeyEvent { event ->
-        if (event.key != Key.DirectionRight || event.type != KeyEventType.KeyDown) false
-        else when {
-            !active -> if (typed.isEmpty() && state.history.isEmpty() && recommendations.isEmpty()) true else suggested.requestFocus()
-            visible.isNotEmpty() -> firstCard.requestFocus()
-            else -> filter.requestFocus()
+        if (event.type != KeyEventType.KeyDown) false
+        else when (event.key) {
+            Key.DirectionUp -> header.requestFocus()
+            Key.DirectionRight -> { clearButton.requestFocus(); true }
+            Key.DirectionDown -> when {
+                phone -> true
+                typed.isEmpty() && (state.history.isNotEmpty() || recommendations.isNotEmpty()) -> suggested.requestFocus()
+                visible.isNotEmpty() -> firstCard.requestFocus()
+                else -> false
+            }
+            else -> false
         }
     }
     LaunchedEffect(Unit) { initial.requestFocus() }
-    LaunchedEffect(active, cards.isNotEmpty()) {
-        if (active && cards.isNotEmpty() && !restore) firstCard.requestFocus()
-    }
-    LaunchedEffect(typed) {
-        if (!active && state.query.isNotEmpty()) state.reset()
-    }
-    Row(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(
-        listOf(Color(0xff102027), Night), endX = 820f)).padding(horizontal = 80.dp, vertical = 46.dp),
-        horizontalArrangement = Arrangement.spacedBy(60.dp)) {
-        Column(Modifier.width(490.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Label("搜索", 36, bold = true)
-                Spacer(Modifier.weight(1f))
-                if (state.service != null) Action("手机输入", compact = true, keycap = true) { phone = true }
-            }
-            Field("输入片名", state.input, KeyboardType.Text,
-                if (!restore) fieldTarget.focusRequester(initial) else fieldTarget)
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890".chunked(6).forEach { line ->
-                Row {
-                    line.forEach { letter ->
-                        Action(letter.toString(), Modifier.width(80.dp), compact = true, keycap = true) {
-                            state.input.setTextAndPlaceCursorAtEnd(typed + letter)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.width(480.dp)) {
-                Action("清空", Modifier.weight(1f)) { state.input.clearText() }
-                Action("退格", Modifier.weight(1f)) { state.input.setTextAndPlaceCursorAtEnd(typed.dropLast(1)) }
-                Action("搜索", Modifier.weight(1.2f), selected = true) { page = 0; last = ""; state.submit(typed) }
-            }
-
+    val composing = state.input.composition != null
+    LaunchedEffect(typed, composing) {
+        if (typed != state.query) {
+            last = ""
+            pending = ""
+            if (composing) state.reset() else state.submit(typed, live = true)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (typed.isBlank()) {
-                val recent = state.history.take(6)
-                val historyFocus = remember { List(6) { FocusRequester() } }
-                val posterFocus = remember { List(6) { FocusRequester() } }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header({ tag ->
+            val target = if (tag == "tab:搜索") Modifier.focusRequester(header) else Modifier
+            target.focusProperties { down = input }
+        }, "搜索") { if (it == "搜索") input.requestFocus() else navigate(it) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 76.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Field("搜索影片名称", state.input, KeyboardType.Text,
+                (if (!restore) fieldTarget.focusRequester(initial) else fieldTarget).weight(1f), search = true)
+            ChipButton("清空", Modifier.width(132.dp).focusRequester(clearButton)) {
+                state.input.clearText()
+                input.requestFocus()
+            }
+            if (state.service != null) ChipButton("手机输入", Modifier.width(180.dp).focusRequester(phoneButton)) {
+                phone = !phone
+                if (phone && remote.link.isBlank()) lanAddress()?.let { remote.start(it, search = true) }
+                else if (!phone && remote.searchOnly) remote.stop()
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 76.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (phone) PhoneSearch(remote)
+            else if (typed.isBlank()) {
+                val recent = state.history.take(5)
+                val historyFocus = remember { List(5) { FocusRequester() } }
+                val posterFocus = remember { List(14) { FocusRequester() } }
                 if (recent.isNotEmpty()) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        ShelfTitle("最近搜索")
-                        Spacer(Modifier.weight(1f))
-                        Action("清空历史", compact = true) { input.requestFocus(); state.clearHistory() }
-                    }
-                    recent.chunked(3).forEachIndexed { line, row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEachIndexed { col, name ->
-                                val focus = if (line + col == 0) Modifier.focusRequester(suggested) else Modifier
-                                val index = line * 3 + col
-                                val cell = focus.width(272.dp).focusRequester(historyFocus[index]).focusProperties {
-                                    if (index + 3 < recent.size) down = historyFocus[index + 3]
-                                    else if (recommendations.isNotEmpty()) down = posterFocus[minOf(col, recommendations.lastIndex)]
-                                    if (line > 0) up = historyFocus[col]
-                                }
-                                Action(name, cell, compact = true, keycap = true) {
-                                    last = ""
-                                    state.submit(name)
-                                }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Label("最近搜索",21,Muted)
+                        recent.forEachIndexed { index, name ->
+                            val cell = if (index == 0) Modifier.focusRequester(suggested) else Modifier
+                            ChipButton(name, cell.widthIn(max = 224.dp).focusRequester(historyFocus[index])
+                                .focusProperties {
+                                    up = input
+                                    if (recommendations.isNotEmpty()) down = posterFocus[minOf(index, recommendations.lastIndex)]
+                                }) {
+                                last = ""
+                                input.requestFocus()
+                                state.submit(name)
                             }
                         }
+                        Spacer(Modifier.weight(1f))
+                        ChipButton("清空历史") { input.requestFocus(); state.clearHistory() }
                     }
                 }
-                ShelfTitle("热门推荐")
-                recommendations.chunked(3).forEachIndexed { line, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Box(Modifier.height(50.dp),contentAlignment = androidx.compose.ui.Alignment.CenterStart) { ShelfTitle("热门推荐", 27) }
+                recommendations.take(if (recent.isEmpty()) 14 else 7).chunked(7).forEachIndexed { line, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
                         row.forEachIndexed { col, item ->
                             val target = if (recent.isEmpty() && line + col == 0)
                                 Modifier.focusRequester(suggested) else Modifier
-                            val index = line * 3 + col
+                            val index = line * 7 + col
                             val tile = target.focusRequester(posterFocus[index]).focusProperties {
                                 if (line > 0) up = posterFocus[col]
-                                else if (recent.isNotEmpty()) up = historyFocus[if (col + 3 < recent.size) col + 3 else minOf(col, recent.lastIndex)]
-                                if (index + 3 < recommendations.size) down = posterFocus[index + 3]
+                                else up = if (recent.isNotEmpty()) historyFocus[minOf(col, recent.lastIndex)] else input
+                                if (recent.isEmpty() && index + 7 < recommendations.size) down = posterFocus[index + 7]
                             }
-                            FilmCard(item, false, if (item.id == last) tile.focusRequester(initial) else tile) {
+                            SearchCover(item, if (item.id == last) tile.focusRequester(initial) else tile) {
                                 last = item.id
+                                if (active) state.record(typed)
                                 open(item)
                             }
                         }
@@ -215,66 +218,61 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                 }
                 if (recommendations.isEmpty()) EmptyState("暂无推荐")
             } else if (!active) {
-                ShelfTitle("片名匹配")
-                suggestions.forEachIndexed { index, name ->
-                    val focus = if (index == 0) Modifier.focusRequester(suggested) else Modifier
-                    Action(name, focus.widthIn(max = 820.dp), compact = true) { state.submit(name) }
-                }
-                if (typed.isNotBlank()) Action("搜索 “${typed.take(24)}”", if (suggestions.isEmpty()) Modifier.focusRequester(suggested) else Modifier) { state.submit(typed) }
-                else if (state.history.isNotEmpty()) Action("清空历史") { state.clearHistory() }
+                ShelfTitle("搜索结果", 27)
             } else {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    ShelfTitle("搜索结果   ·   ${cards.size} 部")
+                val failed = cards.isEmpty() && !result.loading &&
+                    (result.error.isNotBlank() || (result.failures > 0 && result.sources.isEmpty()))
+                Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    ShelfTitle("搜索结果", 27)
+                    Spacer(Modifier.width(20.dp))
+                    Label("${cards.size} 部",21,Muted)
                     Spacer(Modifier.weight(1f))
-                    Action(if (exact) "显示全部" else "精确匹配", Modifier.focusRequester(filter).focusProperties {
-                        left = input
-                        if (visible.isNotEmpty()) down = firstCard
-                    }, compact = true, selected = exact) {
-                        last = ""
-                        exact = !exact
+                    when {
+                        result.loading -> Label("搜索中…",21,Mint)
+                        result.error.isNotEmpty() && !failed -> Label(result.error,21,Muted)
+                        cards.size > 14 -> Label("${currentPage * 14 + 1} – ${currentPage * 14 + visible.size} / ${cards.size}",20,Muted)
                     }
                 }
-                val failed = cards.isEmpty() && !result.loading &&
-                    (result.error.isNotBlank() || (result.failures > 0 && allCards.isEmpty()))
                 if (failed) LoadFailure("暂时无法获取搜索结果") {
-                    Action("重新搜索") { filter.requestFocus(); state.submit(typed) }
-                } else Label(when {
-                    result.loading -> "正在搜索   ${result.done} / ${result.total} 个来源"
-                    result.error.isNotEmpty() -> result.error
-                    catalog.preview -> "离线片单"
-                    result.failures > 0 -> "${result.failures} 个来源未响应，已展示其余结果"
-                    else -> "共 ${result.sources.size} 个来源"
-                }, 22, Mint)
+                    Action("重新搜索") { input.requestFocus(); state.submit(typed) }
+                }
                 if (!failed && cards.isEmpty()) EmptyState(when {
                     result.loading -> "正在查找「${typed.take(20)}」…"
                     else -> "没有找到相关影片，试试其他关键词"
                 })
-                visible.chunked(3).forEachIndexed { line, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                visible.chunked(7).forEachIndexed { line, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
                         row.forEachIndexed { column, item ->
                             val focus = if (item.id == last) Modifier.focusRequester(initial) else Modifier
-                            val slot = line * 3 + column
+                            val slot = line * 7 + column
                             val target = focus.focusRequester(targets[slot])
-                                .gridNavigation(currentPage * 6 + slot, cards.size, 3) { next ->
-                                    if (next / 6 == currentPage) targets[next % 6].requestFocus()
+                                .gridNavigation(currentPage * 14 + slot, cards.size, 7) { next ->
+                                    if (next / 14 == currentPage) targets[next % 14].requestFocus()
                                     else {
-                                        page = next / 6
+                                        page = next / 14
                                         last = cards[next].id
                                         pending = last
                                     }
                                 }
-                            FilmCard(item, false, target.focusProperties {
-                                if (item in visible.take(3)) up = filter
+                            SearchCover(item, target.focusProperties {
+                                if (line == 0) up = input
                                 if (column == 0) left = input
                             }) {
                                 last = item.id
+                                if (active) state.record(typed)
                                 open(item)
                             }
                         }
                     }
                 }
-                if (cards.size > 6) Label("${currentPage * 6 + 1} – ${currentPage * 6 + visible.size} / ${cards.size}", 20, Muted)
             }
         }
     }
+}
+
+@Composable
+private fun SearchCover(item: Film, modifier: Modifier, open: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Cover(item, focused, modifier.width(190.dp).onFocusChanged { focused = it.isFocused }
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = open), search = true)
 }
