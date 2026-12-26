@@ -121,8 +121,8 @@ internal class WebRemote(private val activity:MainActivity) {
             else if (key != null) {
                 if (key==4) activity.onBackPressedDispatcher.onBackPressed()
                 else {
-                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,key))
-                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,key))
+                    activity.window.decorView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,key))
+                    activity.window.decorView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,key))
                 }
                 true
             } else configOpen

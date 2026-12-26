@@ -213,11 +213,11 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     }
     var time by remember { mutableDoubleStateOf(p.position.toDouble()) }
     LaunchedEffect(p.engine, p.playing, p.speed, lines, offset, travel, if (p.playing) null else p.position) {
-        time = p.engine.currentPosition.toDouble()
+        time = p.engine.commentPosition.toDouble()
         if (!p.playing || lines.isEmpty()) return@LaunchedEffect
         var previous = withFrameNanos { it }
         var sampled = previous
-        var estimate = p.engine.currentPosition.toDouble()
+        var estimate = p.engine.commentPosition.toDouble()
         var correction = 0.0
         while (isActive) {
             val cursor = estimate.toLong() - offset
@@ -227,7 +227,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                 val gap = lines.getOrNull(upcoming)?.ms?.minus(cursor) ?: Long.MAX_VALUE
                 if (gap > 240) {
                     delay(minOf(350L, ((gap - 120) / p.speed).toLong()))
-                    estimate = p.engine.currentPosition.toDouble()
+                    estimate = p.engine.commentPosition.toDouble()
                     time = estimate
                     sampled = withFrameNanos { it }
                     previous = sampled
@@ -240,7 +240,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
             previous = frame
             estimate += elapsed * p.speed * (1.0 + correction)
             if (frame - sampled >= 100_000_000L) {
-                val error = p.engine.currentPosition - estimate
+                val error = p.engine.commentPosition - estimate
                 if (kotlin.math.abs(error) > 180) {
                     estimate += error
                     correction = 0.0

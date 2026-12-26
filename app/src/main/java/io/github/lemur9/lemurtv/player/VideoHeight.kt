@@ -3,6 +3,7 @@ package io.github.lemur9.lemurtv.player
 import androidx.media3.container.NalUnitUtil
 
 // Look for AVC/HEVC sequence parameter sets in the bounded Annex B sample.
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun videoHeight(bytes: ByteArray): Int? {
     var attempts = 0
     for (i in 3 until bytes.size - 12) {

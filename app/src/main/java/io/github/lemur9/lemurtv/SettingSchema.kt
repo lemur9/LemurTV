@@ -16,7 +16,7 @@ internal fun validateInput(key: String, value: String): String? {
 }
 
 internal val sections = linkedMapOf(
-    "播放与快进" to listOf("seekSeconds","accelerate","prefetch","decoder","proxy"),
+    "播放与快进" to listOf("seekSeconds","accelerate","prefetch","adFilter","decoder","proxy"),
     "手机配置" to emptyList(),
     "视频缓冲" to listOf("buffer","ahead","behind"),
     "片头与片尾" to listOf("intro","introApi","segments","season"),
@@ -37,7 +37,7 @@ internal val labels = mapOf(
     "bgmImage" to "动漫图片地址", "bgmCdn" to "备用图片地址", "decoder" to "视频解码方式",
     "buffer" to "缓冲方案", "ahead" to "提前加载 · 5–180 秒", "behind" to "保留已播画面 · 0–120 秒",
     "seekSeconds" to "单次快进或快退 · 1–300 秒",
-    "accelerate" to "按住快进或快退", "prefetch" to "提前加载下一集",
+    "accelerate" to "按住快进或快退", "prefetch" to "提前加载下一集", "adFilter" to "过滤插播广告",
     "proxy" to "播放代理 · 完整播放链接会发给该地址，支持 {url}",
     "intro" to "自动识别片头片尾", "introApi" to "识别服务地址 · 使用 TMDB 影片编号",
     "segments" to "备用识别地址 · 使用 IMDb 影片编号", "season" to "未标明季数时按第几季识别 · 1–99",
@@ -49,7 +49,7 @@ internal val choices = mapOf(
     "bgmRoute" to listOf("关闭","直连","站点代理","自定义","指定 CDN"),
     "danMode" to listOf("独立接口","兼容接口"),
     "decoder" to listOf("系统","硬解","软解"), "buffer" to listOf("中","高","超高","自定义","低","智能"),
-    "accelerate" to listOf("开启","关闭"), "prefetch" to listOf("开启","关闭"), "intro" to listOf("关闭","开启")
+    "accelerate" to listOf("开启","关闭"), "prefetch" to listOf("开启","关闭"), "adFilter" to listOf("开启","关闭"), "intro" to listOf("关闭","开启")
 )
 internal val defaults = mapOf("ahead" to "50", "behind" to "30", "seekSeconds" to "10", "season" to "1")
 internal val ranges = mapOf("season" to 1..99, "ahead" to 5..180, "behind" to 0..120, "seekSeconds" to 1..300)

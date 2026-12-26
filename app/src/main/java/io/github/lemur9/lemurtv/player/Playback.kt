@@ -41,6 +41,7 @@ internal class Playback(
     private var lastWrite = 0L
     private var released = false
     val syncStatus get() = sync.status
+    var outroStart = 0L
     val next get() = episode < source.episodes.size
 
     init {
@@ -53,7 +54,7 @@ internal class Playback(
         notice = ""
     }
 
-    fun resumePoint() = if (rendered) engine.currentPosition else position
+    fun resumePoint() = if (rendered) engine.original(engine.currentPosition) else position
 
     fun tick() {
         if (released) return
@@ -64,13 +65,15 @@ internal class Playback(
             position = engine.currentPosition.coerceAtLeast(0)
             duration = engine.duration.coerceAtLeast(0)
             buffered = engine.bufferedPosition
-            if (position > 1000 && !progress.watched(episode)) progress.save(episode, position, duration)
+            if (position > 1000 && !progress.watched(episode)) progress.save(episode, engine.original(position), engine.original(duration))
             val now = android.os.SystemClock.elapsedRealtime()
             if ((pausedSeekAt != 0L && now >= pausedSeekAt) || (playing && now - lastWrite >= 15000)) save()
         }
+        (engine as? Media3Engine)?.checkAds(rendered && playing && !loading && error.isEmpty() && preview.target == null,
+            ((buffered - position) / speed.toDouble()).toLong())
         (engine as? Media3Engine)?.nextEpisode?.update(source.urls.getOrNull(episode),
             next && playing && !loading && error.isEmpty() && preview.target == null && duration > 0 &&
-            duration - position in 2000L..(duration / 6).coerceIn(30000L, 120000L) && position > 0 && io.github.lemur9.lemurtv.Services["prefetch"] != "关闭",
+            (outroStart.takeIf { it in 1..duration } ?: duration) - position in 2000L..(duration / 6).coerceIn(30000L, 120000L) && position > 0 && io.github.lemur9.lemurtv.Services["prefetch"] != "关闭",
             ((buffered - position) / speed.toDouble()).toLong(), buffered >= duration - 500,
             progress.resume(episode + 1))
         if (playing && panel.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastInput > 4200) {
@@ -82,8 +85,8 @@ internal class Playback(
     fun save() {
         pausedSeekAt = 0L
         if (!rendered || released) return
-        val time = engine.currentPosition
-        val total = engine.duration
+        val time = engine.original(engine.currentPosition)
+        val total = engine.original(engine.duration)
         if (total <= 0 || time < 1000 || lastSaved == time / 1000) return
         lastSaved = time / 1000
         lastWrite = android.os.SystemClock.elapsedRealtime()
@@ -114,6 +117,7 @@ internal class Playback(
         episode = number
         error = ""
         position = start.coerceAtLeast(0)
+        outroStart = 0
         duration = 0
         buffered = 0
         lastSaved = -1
@@ -127,6 +131,8 @@ internal class Playback(
             return
         }
         loading = true
+        (engine as? Media3Engine)?.filterSource = target.name.contains("如意") ||
+            target.name.contains("电影天堂") || target.key.substringBefore('+') in setOf("rycj", "dyttzy")
         engine.load(url, position, autoplay, speed)
         updatePlayAction()
     }
@@ -157,7 +163,7 @@ internal class Playback(
                 it.key == current.key && it.group == current.group &&
                     it.episodes.getOrNull(number - 1) == current.episodes[number - 1]
             }
-            load(same ?: current, number, position)
+            load(same ?: current, number, resumePoint())
         }
     }
 
@@ -193,7 +199,7 @@ internal class Playback(
 
     fun toggle() {
         when {
-            error.isNotEmpty() -> load(source, episode, position)
+            error.isNotEmpty() -> load(source, episode, resumePoint())
             engine.ended -> load(source, episode, 0)
             engine.playWhenReady -> engine.pause()
             else -> engine.play()

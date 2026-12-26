@@ -15,10 +15,12 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /** A separate dispatcher lets cancellation stop only speculative requests. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class NextEpisode(private val cache: SeekCache) {
     private val client = playbackClient.newBuilder().dispatcher(Dispatcher())
         .callTimeout(22, TimeUnit.SECONDS).build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var ads: AdFilter? = null
     private var job: Job? = null
     private var planned: HttpUrl? = null
     private var token = ""
@@ -45,15 +47,22 @@ internal class NextEpisode(private val cache: SeekCache) {
         val plannedId = token
         val factory = cache.preloadFactory(plannedId, OkHttpDataSource.Factory(client)
             .setUserAgent("LemurTV/1.0 Media3")) ?: return
+        val filter = ads
         job = scope.launch {
             try {
                 delay(350)
                 Log.d("LemurNext", "start aheadMs=$ahead")
-                val bytes = withTimeoutOrNull(45000) { fill(target, factory, resumeMs) } ?: error("timeout")
+                var manifest: Pair<HttpUrl,String>? = null
+                val bytes = withTimeoutOrNull(45000) { fill(target, factory, resumeMs) { base, text -> manifest = base to text } } ?: error("timeout")
                 check(bytes > 0)
                 ensureActive()
                 withContext(Dispatchers.Main.immediate) { ensureActive(); completed = planned == target && plannedId == token }
                 Log.i("LemurNext", "prefetchedKB=${bytes / 1024}")
+                if (filter != null) manifest?.let { (base, text) ->
+                    try { filter.prefetch(base, text) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { Log.d("LemurAds", "next unavailable") }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 ensureActive()
@@ -66,23 +75,26 @@ internal class NextEpisode(private val cache: SeekCache) {
         }
     }
 
-    private fun playlist(url: HttpUrl): HlsPlaylist {
+    private fun playlist(url: HttpUrl, capture: (HttpUrl, String) -> Unit): HlsPlaylist {
         val request = Request.Builder().url(url).header("User-Agent", "LemurTV/1.0 Media3").build()
         return client.newCall(request).execute().use { response ->
             check(response.isSuccessful && !response.body.source().request(2L * 1024 * 1024))
-            HlsPlaylistParser().parse(Uri.parse(response.request.url.toString()), response.body.byteStream())
+            val bytes = response.body.bytes()
+            HlsPlaylistParser().parse(Uri.parse(response.request.url.toString()), bytes.inputStream()).also {
+                if (it is HlsMediaPlaylist) capture(response.request.url, bytes.decodeToString())
+            }
         }
     }
 
-    private suspend fun fill(target: HttpUrl, factory: DataSource.Factory, resumeMs: Long): Long {
-        val first = playlist(target)
+    private suspend fun fill(target: HttpUrl, factory: DataSource.Factory, resumeMs: Long, capture: (HttpUrl, String) -> Unit): Long {
+        val first = playlist(target, capture)
         currentCoroutineContext().ensureActive()
         val list = when (first) {
             is HlsMediaPlaylist -> first
             is HlsMultivariantPlaylist -> {
                 val variant = first.variants.firstOrNull()?.url?.toString()?.toHttpUrlOrNull() ?: return 0
                 if (!variant.isHttps) return 0
-                playlist(variant) as? HlsMediaPlaylist ?: return 0
+                playlist(variant, capture) as? HlsMediaPlaylist ?: return 0
             }
             else -> return 0
         }
@@ -117,6 +129,8 @@ internal class NextEpisode(private val cache: SeekCache) {
         }
         return bytes
     }
+
+    fun suspendWork() { if (job?.isActive == true) stop() }
 
     private fun stop() {
         job?.cancel()

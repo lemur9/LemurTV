@@ -35,7 +35,7 @@ private fun homeSettings(): List<String> {
 
 @Composable
 internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit, navigate: (String) -> Unit) {
-    val remote = (androidx.compose.ui.platform.LocalContext.current as MainActivity).remote
+    val remote = (androidx.activity.compose.LocalActivity.current as MainActivity).remote
     val fields = remember(remote.revision) { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
     val options = remember(remote.revision) {
         mutableStateMapOf<String,String>().apply {
@@ -173,7 +173,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
 private fun DeviceSettings(account: Account,catalog: Catalog) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName }
-    val remote=(context as MainActivity).remote
+    val remote=(androidx.activity.compose.LocalActivity.current as MainActivity).remote
     Row(horizontalArrangement=Arrangement.spacedBy(18.dp)) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Label(if (catalog.preview) "离线预览" else account.scope.substringAfter('|'),36,Mint,true)

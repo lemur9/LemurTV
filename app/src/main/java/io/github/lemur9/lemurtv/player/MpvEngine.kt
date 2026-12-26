@@ -87,7 +87,7 @@ internal class MpvEngine(context: Context, private val events: VideoEngine.Event
                     lib.init()
                     lib.addObserver(this)
                     lib.attachSurface(holder.surface)
-                    surfaceChanged(holder, 0, holder.surfaceFrame.width(), holder.surfaceFrame.height())
+                    updateSurfaceSize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
                     pending?.invoke()
                     pending = null
                 } catch (e: Exception) {
@@ -99,6 +99,9 @@ internal class MpvEngine(context: Context, private val events: VideoEngine.Event
         }
     }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        updateSurfaceSize(width, height)
+    }
+    private fun updateSurfaceSize(width: Int, height: Int) {
         mpv?.setPropertyString("android-surface-size", "${width}x$height")
     }
     override fun surfaceDestroyed(holder: SurfaceHolder) {

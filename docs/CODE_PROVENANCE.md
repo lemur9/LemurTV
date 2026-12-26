@@ -11,3 +11,5 @@ stills.png 是设计阶段生成的六幅示例剧照合集。docs/screenshots �
 Media3 ExoPlayer、HLS、UI 和 OkHttp 数据源取自 Google Maven，版本统一在 Gradle 版本目录。
 
 - MPV 使用 Maven Central 的 dev.jdtech.mpv:libmpv:1.1.0（[上游](https://github.com/jarnedemeulemeester/libmpv-android)，GPL-3.0）。对外分发前需核对许可证、对应源码及原生依赖声明。
+
+v1.2.0 插播过滤参考 [e-show](https://github.com/EdNovas/e-show/tree/80ec376aeadf602a81f19b79fe0e8bc75e3907be) 的 HLS 分组、视频时间戳连续性检测及预检策略。LemurTV 使用 Kotlin 与 Media3 实现，未打包对方脚本或样本。

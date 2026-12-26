@@ -62,6 +62,9 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
         used.clear()
     }
     fun check(p:Playback) {
+        p.outroStart = if (enabled) segments(p.duration).firstOrNull {
+            it.name == "片尾" && it.end == p.duration
+        }?.start ?: 0 else 0
         if (p.preview.target != null || !enabled || !p.playing || p.loading || p.panel.isNotEmpty() || !p.engine.seekable) return
         val now=p.engine.currentPosition
         val target=segments(p.duration).firstOrNull { now in it.start until it.end && it !in used } ?: return

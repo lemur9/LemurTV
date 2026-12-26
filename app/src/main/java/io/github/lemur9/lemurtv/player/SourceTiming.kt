@@ -90,6 +90,7 @@ private suspend fun <T> fetch(url: HttpUrl, read: (Response, Long) -> T): T =
 private data class SegmentKey(val url: HttpUrl, val iv: ByteArray)
 
 // Let Media3 resolve standard HLS AES-128 parameters, including implicit sequence IVs.
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun segmentKey(base: HttpUrl, playlist: String): SegmentKey? = runCatching {
     val parsed = HlsPlaylistParser().parse(android.net.Uri.parse(base.toString()), playlist.byteInputStream())
     val segment = (parsed as HlsMediaPlaylist).segments.first()

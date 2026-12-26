@@ -1,6 +1,6 @@
 # LemurTV
 
-[下载独立版 v1.1.1](https://github.com/lemur9/LemurTV/releases/tag/v1.1.1) · [安装说明与已知限制](docs/RELEASE-1.1.1.md)
+[下载独立版 v1.2.0](https://github.com/lemur9/LemurTV/releases/tag/v1.2.0) · [安装说明与已知限制](docs/RELEASE-1.2.0.md)
 
 面向遥控器操作的 Android TV 客户端。填写 MoonTVPlus 站点的 HTTPS 根地址，按遥控器确认键打开输入法。支持账号密码登录、扫码登录与离线预览。设置中可刷新首页或退出本机登录。可浏览片单、搜索影片、查看详情、选择来源和集数。支持 Media3 ExoPlayer 和 MPV 点播（控制栏可保留进度切换内核）、换源、自动下一集和观看进度同步。
 

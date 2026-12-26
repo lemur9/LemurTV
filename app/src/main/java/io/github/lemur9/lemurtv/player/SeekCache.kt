@@ -20,6 +20,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 // Single process owner. Disk initialization and all index operations run off the UI thread.
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private object MediaStore {
     val io = Dispatchers.IO.limitedParallelism(1)
     val scope = CoroutineScope(SupervisorJob() + io)
@@ -45,6 +46,7 @@ private object MediaStore {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class SeekCache(context: Context, private val network: DataSource.Factory) :
     AnalyticsListener, CacheDataSource.EventListener {
     companion object {
@@ -83,7 +85,7 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
             .setUpstreamDataSourceFactory(upstream)
     }
 
-    fun source(item: MediaItem, hls: Boolean): MediaSource {
+    fun source(item: MediaItem, hls: Boolean, ads: AdFilter?): MediaSource {
         val id = item.mediaId
         current = id
         hits.set(0)
@@ -102,7 +104,7 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
         }
         if (hls) return HlsMediaSource.Factory(HlsDataSourceFactory { type ->
             if (type == C.DATA_TYPE_MEDIA) media.createDataSource() else network.createDataSource()
-        }).createMediaSource(item)
+        }).apply { if (ads != null) setPlaylistParserFactory(ads) }.createMediaSource(item)
         val extension = item.localConfiguration?.uri?.lastPathSegment?.substringAfterLast('.')?.lowercase()
         val factory = if (extension in setOf("mp4", "webm", "mkv", "mov")) media else network
         return DefaultMediaSourceFactory(factory).createMediaSource(item)

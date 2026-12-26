@@ -2,7 +2,6 @@ package io.github.lemur9.lemurtv
 
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -105,7 +104,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
     val suggested = remember { FocusRequester() }
     val input = remember { FocusRequester() }
     var phone by remember { mutableStateOf(false) }
-    val remote = (LocalContext.current as MainActivity).remote
+    val remote = (androidx.activity.compose.LocalActivity.current as MainActivity).remote
     val phoneButton = remember { FocusRequester() }
     DisposableEffect(remote) {
         remote.onSearch = { value ->

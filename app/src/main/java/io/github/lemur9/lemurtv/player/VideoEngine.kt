@@ -18,6 +18,7 @@ import okhttp3.HttpUrl
 internal interface VideoEngine {
     val name: String
     val currentPosition: Long
+    val commentPosition: Long get() = currentPosition
     val duration: Long
     val bufferedPosition: Long
     val playWhenReady: Boolean
@@ -31,6 +32,7 @@ internal interface VideoEngine {
     fun seekTo(ms: Long)
     fun setPlaybackSpeed(speed: Float)
     fun release()
+    fun original(ms: Long): Long = ms
     fun poll() {}
 
     interface Events {
@@ -42,8 +44,27 @@ internal interface VideoEngine {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class Media3Engine(context: Context, private val events: VideoEngine.Events) :
     VideoEngine, Player.Listener {
+    private val app = context.applicationContext
+    private var ads: AdFilter? = null
+    var filterSource = false
+    private var resume = 0L
+    override fun original(ms: Long) = ads?.times?.original(ms) ?: ms
+    fun checkAds(active: Boolean, ahead: Long) {
+        val filter = ads ?: return
+        if (!active || seeking) { filter.pause(); return }
+        filter.tick(currentPosition, ahead)
+        adAudio.watch(filter.nextAd(currentPosition))
+    }
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (resume <= 0 || timeline.isEmpty || reason != Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) return
+        val mapped = ads?.times?.playback(resume) ?: resume
+        val adjust = mapped != resume
+        resume = 0
+        if (adjust) player.seekTo(mapped)
+    }
     private val media = playbackClient
     val cache = SeekCache(context, OkHttpDataSource.Factory(media).setUserAgent("LemurTV/1.0 Media3"))
     val nextEpisode = NextEpisode(cache)
@@ -84,7 +105,9 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         .setHandleAudioBecomingNoisy(true)
         .build().also { it.addListener(this); it.addAnalyticsListener(cache) }
 
+    private val adAudio = AdAudio(player)
     override val name = "ExoPlayer"
+    override val commentPosition get() = ads?.commentTime(currentPosition) ?: currentPosition
     override val currentPosition get() = player.currentPosition
     override val duration get() = player.duration
     override val bufferedPosition get() = player.bufferedPosition
@@ -119,12 +142,17 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         stalls = 0
         rendered = false
         seeking = false
+        adAudio.reset()
         player.stop()
         player.clearMediaItems()
         player.setPlaybackSpeed(speed)
         player.playWhenReady = autoplay
         events.buffering(true)
-        player.setMediaSource(cache.source(item, hls), start)
+        ads?.close()
+        ads = if (hls && filterSource && Services["adFilter"] != "关闭") AdFilter(app) else null
+        nextEpisode.ads = ads
+        resume = start
+        player.setMediaSource(cache.source(item, hls, ads), start)
         player.prepare()
     }
 
@@ -142,12 +170,20 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     override fun onIsPlayingChanged(isPlaying: Boolean) = events.playingChanged(isPlaying)
     override fun onPlayerError(error: PlaybackException) = events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
     override fun play() = player.play()
-    override fun pause() = player.pause()
+    override fun pause() {
+        ads?.pause()
+        nextEpisode.suspendWork()
+        player.pause()
+    }
     override fun seekTo(ms: Long) {
+        ads?.pause()
+        nextEpisode.suspendWork()
         jumped = SystemClock.elapsedRealtime()
         Log.d("LemurCache", "seek=${player.currentPosition}->$ms aheadTo=${player.bufferedPosition} diskKB=${cache.readBytes/1024}")
         seeking = true
-        player.seekTo(ms)
+        adAudio.reset()
+        val interval = ads?.nextAd(ms)
+        player.seekTo(if (interval != null && ms in interval) interval.last + 1 else ms)
         if (seeking && player.playbackState == Player.STATE_READY) seekReady()
     }
     private fun seekReady() {
@@ -156,6 +192,8 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {
+        adAudio.reset()
+        ads?.close()
         nextEpisode.close()
         player.removeAnalyticsListener(cache)
         player.removeListener(this)

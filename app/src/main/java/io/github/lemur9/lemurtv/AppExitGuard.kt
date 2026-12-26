@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -21,7 +20,7 @@ private const val EXIT_WINDOW_MS = 500L
 
 @Composable
 internal fun AppExitGuard(content: @Composable () -> Unit) {
-    val activity = LocalContext.current as ComponentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as ComponentActivity
     var started by remember { mutableLongStateOf(-1L) }
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event ->
