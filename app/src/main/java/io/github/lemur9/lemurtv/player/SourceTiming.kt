@@ -161,7 +161,7 @@ private suspend fun sample(url: HttpUrl, key: SegmentKey?, needHeight: Boolean):
         require(!prefix.trimStart().startsWith("<") && !prefix.startsWith("{"))
         val transferStart = SystemClock.elapsedRealtimeNanos()
         val initialBytes = source.buffer.size
-        val limit = 128L * 1024
+        val limit = 256L * 1024
         // Stop early on slower links once a representative prefix is available.
         var goal = 32L * 1024
         while (source.request(goal) && goal < limit && SystemClock.elapsedRealtimeNanos() - transferStart < 1_200_000_000L) {
@@ -171,7 +171,7 @@ private suspend fun sample(url: HttpUrl, key: SegmentKey?, needHeight: Boolean):
         require(bytes.size >= 1024)
         val elapsed = ((SystemClock.elapsedRealtimeNanos() - transferStart) / 1_000_000).coerceAtLeast(1)
         Sample(null, latency, if (key == null) videoHeight(bytes) else null,
-            speed = (bytes.size - initialBytes).coerceAtLeast(0) * 8000L / elapsed.coerceAtLeast(8), length = response.body.contentLength(),
+            speed = (bytes.size - initialBytes).coerceAtLeast(0) * 8000L / elapsed.coerceAtLeast(40), length = response.body.contentLength(),
             encrypted = if (key != null) bytes else null)
     }
 }
@@ -203,7 +203,7 @@ private suspend fun measure(raw: String): Measurement {
             return Measurement(failure = "${stage}未返回有效数据", retryable = true)
         }
         stage = if (result.duration != null) "首个视频分片" else "子清单"
-        latency = latency ?: result.latency
+        latency = (latency ?: 0L) + result.latency
         height = result.height ?: height
         bitrate = result.bitrate ?: bitrate
         duration = result.duration ?: duration
@@ -222,6 +222,19 @@ private suspend fun measure(raw: String): Measurement {
         target = requireNotNull(result.next)
     }
     error("Too many nested playlists")
+}
+
+// Main thread only. Keep recent experience local to this process.
+internal object PlaybackCosts {
+    private val costs = android.util.LruCache<String, Pair<Long, Double>>(80)
+    fun record(url: String, startup: Long, stalls: Int) {
+        val cost = ((startup - 1500).coerceIn(0L, 15000L) / 500.0 + stalls * 6).coerceAtMost(55.0)
+        costs.put(url, SystemClock.elapsedRealtime() to cost)
+    }
+    fun penalty(url: String): Double {
+        val entry = costs.get(url) ?: return 0.0
+        return if (SystemClock.elapsedRealtime() - entry.first < 1800000L) entry.second else 0.0
+    }
 }
 
 internal class SourceTiming {
@@ -255,7 +268,6 @@ internal class SourceTiming {
 
     fun ranked(sources: List<Source>, episode: Int, current: String?): List<Source> {
         val tested = sources.mapNotNull { metrics(it, episode) }
-        val fastest = tested.maxOfOrNull { it.speed } ?: 1L
         val low = tested.minOfOrNull { it.latency } ?: 0L
         val high = tested.maxOfOrNull { it.latency } ?: 0L
         fun points(source: Source): Double {
@@ -270,7 +282,14 @@ internal class SourceTiming {
                 else -> 0
             }
             val response = if (high == low) 1.0 else (high - data.latency).toDouble() / (high - low)
-            return quality * .4 + 40.0 * data.speed / fastest.coerceAtLeast(1) + 20 * response + source.weight
+            val required = maxOf(data.bitrate ?: 0L, when {
+                (data.height ?: 0) >= 2160 -> 12_000_000L
+                (data.height ?: 0) >= 1080 -> 4_000_000L
+                else -> 2_000_000L
+            })
+            val margin = (data.speed / (2.0 * required)).coerceIn(0.0, 1.0)
+            val url = source.urls[episode - 1]
+            return quality * .35 + 45 * margin + 20 * response + source.weight - PlaybackCosts.penalty(url)
         }
         return sources.sortedWith(compareByDescending<Source> { it.key == current }
             .thenByDescending { points(it) }

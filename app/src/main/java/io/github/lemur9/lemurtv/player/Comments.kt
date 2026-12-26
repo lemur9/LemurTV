@@ -40,7 +40,8 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     var selected by mutableLongStateOf(prefs.getLong(key,0))
     var label by mutableStateOf(prefs.getString("title$key","").orEmpty())
     var offset by mutableIntStateOf(prefs.getInt("delay$key",0))
-    private var matchedId = 0L
+    private val autoKey = "auto:$key"
+    private val autoTime = "autoTime:$key"
     val offsetLabel get() = secondsLabel(offset)
     var revision by mutableIntStateOf(0)
     var status by mutableStateOf("")
@@ -52,7 +53,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     fun choose(id:Long,title:String) {
         selected=id
         label=title
-        prefs.edit().putLong(key,id).putString("title$key",title).apply()
+        prefs.edit().remove(autoKey).remove(autoTime).putLong(key,id).putString("title$key",title).apply()
         revision++
     }
     suspend fun search(word:String)=query("search","keyword",word,"search/anime").entries("animes")
@@ -64,7 +65,15 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         android.util.Log.i("LemurPlayback","comments request $name independent=$independent")
         if (root.isBlank()) throw ApiFailure("未设置弹幕地址")
         return if (!independent) {
-            if (root == api.server) api.get("danmaku/$name",args)
+            if (root == api.server) try {
+                api.get("danmaku/$name", args)
+            } catch (error: java.io.IOException) {
+                val temporary = error is java.net.SocketTimeoutException ||
+                    (error is ApiFailure && error.status in listOf(500, 502, 503, 504))
+                if (!temporary) throw error
+                delay(1200)
+                api.get("danmaku/$name", args)
+            }
             else Services.fetch(root,"api/danmaku/$name",args)
         }
         else {
@@ -88,8 +97,20 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     suspend fun load(automatic:Boolean,manual:Long):List<Line> {
         if (manual>0) return lines(manual)
         if (!automatic) return emptyList()
-        if (matchedId > 0 && revision == 0) {
-            commentCache.get(LineKey(api,key,number,matchedId))?.let { return it }
+        val matchedId = prefs.getLong(autoKey, 0L)
+        val age = System.currentTimeMillis() - prefs.getLong(autoTime, 0L)
+        if (matchedId > 0 && age in 0L..86_400_000L) {
+            val cached = try {
+                lines(matchedId)
+            } catch (e: ApiFailure) {
+                if (e.status != 404) throw e
+                emptyList()
+            }
+            if (cached.isNotEmpty()) {
+                android.util.Log.i("LemurPlayback", "comments match reused")
+                return cached
+            }
+            prefs.edit().remove(autoKey).remove(autoTime).apply()
         }
         val title = source.film.name.withoutYear(source.film.year())
         val year = source.film.year()
@@ -119,7 +140,8 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
             if (eid<=0) continue
             val result=lines(eid)
             if (result.isNotEmpty()) {
-                matchedId = eid
+                prefs.edit().putLong(autoKey, eid)
+                    .putLong(autoTime, System.currentTimeMillis()).apply()
                 return result
             }
         }
@@ -190,7 +212,12 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
             track.notice = if (raw.isEmpty()) "暂无弹幕" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            val reason = (e as? ApiFailure)?.reason ?: e.javaClass.simpleName
+            val reason = when (e) {
+                is ApiFailure -> e.reason
+                is java.net.SocketTimeoutException -> "站点响应超时"
+                is java.io.IOException -> "网络连接异常"
+                else -> "弹幕数据异常"
+            }
             android.util.Log.w("LemurPlayback","comments failed $reason")
             track.notice = "弹幕加载失败 · $reason"
         }

@@ -46,6 +46,24 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, p
         }
     }
     val count get() = heads.size
+    // Persist only parsed timestamps and dimensions.
+    fun snapshot(): String = listOf(heads, tails).joinToString(";") { map ->
+        map.entries.joinToString(",") { (i, h) -> "$i/${h.pts}/${h.size}" }
+    }
+
+    fun restore(value: String) {
+        val parsed = value.split(';').map { rows ->
+            rows.split(',').filter { it.isNotBlank() }.associate {
+                val (index, pts, size) = it.split('/')
+                index.toInt().also { n -> require(n in groups.indices) } to VideoHead(pts.toLong(), size.toInt())
+            }
+        }
+        require(parsed.size == 2)
+        heads.putAll(parsed[0])
+        tails.putAll(parsed[1])
+        pending = true // Recheck candidates before declaring completion.
+    }
+
     private var pending = false
     val complete get() = count == groups.size && !pending
     companion object {

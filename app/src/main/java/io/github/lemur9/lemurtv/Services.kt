@@ -20,7 +20,11 @@ internal object Services {
     operator fun get(key: String) = config.optString(key, "")
     // Convert legacy modes once. Keep every saved URL and credential in its original slot.
     @Synchronized fun migrateRoutes(server: String) {
-        if (config.has("scheduleMode")) return
+        if (config.has("scheduleMode")) {
+            if (get("danMode") == CUSTOM_SITE && get("danSite").isBlank())
+                update("danMode", FOLLOW_SITE)
+            return
+        }
         fun route(key: String) = if (get(key).trimEnd('/').let { it.isEmpty() || it == server })
             FOLLOW_SITE else CUSTOM_SITE
         val values = mutableMapOf<String,String>()
@@ -42,7 +46,7 @@ internal object Services {
     }
 
     fun comments(server: String) = if (get("danMode") == "独立接口") get("dan")
-        else station("danMode", "danSite", server)
+        else station("danMode", "danSite", server).ifBlank { server }
 
     val artwork = android.util.LruCache<String,String>(80)
     fun update(key: String, value: String) = update(mapOf(key to value))

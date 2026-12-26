@@ -37,17 +37,32 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
         val value = cache.getString(list.id, null) ?: return null
         val age = System.currentTimeMillis() - (value.substringBefore(':').removeSuffix("+").toLongOrNull() ?: return null)
         if (age !in 0..ttl) return null
-        val indices = value.substringAfter(':').split(',').filter { it.isNotEmpty() }.map { it.toInt() }.toSet()
+        val indices = value.substringAfter(':').substringBefore('|').split(',').filter { it.isNotEmpty() }.map { it.toInt() }.toSet()
         return indices.takeIf(list::valid)?.let { it to value.substringBefore(':').endsWith("+") }
     }
 
-    private fun save(list: AdPlaylist, cuts: Set<Int>, complete: Boolean) {
-        if (!complete && cuts.isEmpty()) return
+    private fun resumeProbe(list: AdPlaylist, preload: Boolean = false): AdProbe {
+        val probe = AdProbe(list, client, preload)
+        if (saved(list)?.second == false) {
+            val snapshot = cache.getString(list.id, null)?.substringAfter('|', "")
+            if (!snapshot.isNullOrEmpty()) try {
+                probe.restore(snapshot)
+            } catch (_: RuntimeException) {
+                Log.w("LemurAds", "invalid snapshot")
+            }
+        }
+        return probe
+    }
+
+    private fun save(probe: AdProbe, cuts: Set<Int>, complete: Boolean) {
+        val list = probe.list
+        if (!complete && cuts.isEmpty() && probe.count == 0) return
+        val snapshot = if (complete) "" else "|" + probe.snapshot()
         val flag = if (complete) "+" else ""
         val edit = cache.edit()
         val entries = cache.all
         if (entries.size >= 256) entries.entries.sortedBy { it.value.toString() }.take(32).forEach { edit.remove(it.key) }
-        edit.putString(list.id, "${System.currentTimeMillis()}$flag:${cuts.joinToString(",")}").apply()
+        edit.putString(list.id, "${System.currentTimeMillis()}$flag:${cuts.joinToString(",")}$snapshot").apply()
     }
 
     override fun createPlaylistParser() = intercept(delegate.createPlaylistParser())
@@ -70,13 +85,9 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
                 val list = AdPlaylist.read(base, bytes.decodeToString()) ?: return@Parser original
                 val start = SystemClock.elapsedRealtime()
                 val hit = saved(list)
-                val probe = AdProbe(list, client)
-                val drop = hit?.first ?: runBlocking {
-                    if (closed) return@runBlocking emptySet<Int>()
-                    withTimeoutOrNull(6000) { probe.scan(probe.opening(), 6, 3500) } ?: emptySet()
-                }
+                val probe = resumeProbe(list)
+                val drop = hit?.first.orEmpty()
                 if (closed) return@Parser original
-                if (hit == null) save(list, drop, probe.complete)
                 Log.i("LemurAds", "open hit=${hit != null} known=${probe.count}/${list.groups.size} cuts=${drop.size} ms=${SystemClock.elapsedRealtime()-start}")
                 val filtered = if (drop.isEmpty()) original else
                     parser.parse(uri, list.render(drop).byteInputStream()) as HlsMediaPlaylist
@@ -95,7 +106,7 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
     fun nextProbe(base: HttpUrl, text: String): AdProbe? = runCatching {
         val list = AdPlaylist.read(base, text) ?: return null
         if (saved(list)?.second == true) return null
-        AdProbe(list, client, preload = true)
+        resumeProbe(list, preload = true)
     }.getOrNull()
 
     suspend fun prefetch(probe: AdProbe) {
@@ -106,13 +117,13 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
         if (opening.size < list.groups.size) {
             val first = probe.scan(opening, 3, 3500)
             if (first.isNotEmpty()) {
-                if (list.valid(existing + first)) save(list, existing + first, false)
+                if (list.valid(existing + first)) save(probe, existing + first, false)
                 Log.i("LemurAds", "next verified=${first.size} ms=${SystemClock.elapsedRealtime()-start}")
             }
         }
         val remaining = (15000 - (SystemClock.elapsedRealtime()-start)).coerceAtLeast(1)
         val cuts = probe.scan(list.groups.indices, 3, remaining)
-        if (list.valid(existing + cuts)) save(list, existing + cuts, probe.complete)
+        if (list.valid(existing + cuts)) save(probe, existing + cuts, probe.complete)
         Log.i("LemurAds", "next known=${probe.count}/${list.groups.size} cuts=${cuts.size} complete=${probe.complete}")
     }
 
@@ -150,7 +161,8 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
             try {
                 val priority = if (retries > 0) probe.opening().takeIf { it.size <= 24 } else null
                 val targets = if (priority == null) lo..hi else (lo..hi).toList() + priority.filter { it !in lo..hi }
-                val cuts = probe.scan(targets, 2, 4000)
+                val before = probe.count
+                val cuts = probe.scan(targets, if (ahead >= 16000) 2 else 1, 3500)
                 if (priority != null) retries--
                 ensureActive()
                 val confirmed = applied + cuts
@@ -161,9 +173,9 @@ internal class AdFilter(context: Context) : HlsPlaylistParserFactory {
                         acc.dropLast(1) + listOf(acc.last().first until g.end)
                     else acc + listOf(g.start until g.end)
                 }
-                if (probe.complete || !applied.containsAll(cuts)) {
-                    Log.i("LemurAds", "verified groups=${confirmed.size} complete=${probe.complete}")
-                    save(probe.list, confirmed, probe.complete)
+                if (probe.count != before || probe.complete || !applied.containsAll(cuts)) {
+                    Log.i("LemurAds", "known=${probe.count} verified groups=${confirmed.size} complete=${probe.complete}")
+                    save(probe, confirmed, probe.complete)
                     applied = confirmed
                 }
                 if (probe.complete) {

@@ -16,7 +16,6 @@ import androidx.media3.exoplayer.source.*
 import kotlinx.coroutines.*
 import java.io.File
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 // Single process owner. Disk initialization and all index operations run off the UI thread.
@@ -41,7 +40,7 @@ private object MediaStore {
         return SimpleCache(folder, LeastRecentlyUsedCacheEvictor(limit),
             StandaloneDatabaseProvider(context)).also { cache ->
             instance = cache
-            cache.keys.forEach { try { cache.removeResource(it) } catch (_: Cache.CacheException) { Log.w("LemurCache", "cleanup failed") } }
+            cache.keys.filterNot { it.startsWith("vod2:") }.forEach { try { cache.removeResource(it) } catch (_: Cache.CacheException) { Log.w("LemurCache", "cleanup failed") } }
         }
     }
 }
@@ -60,14 +59,17 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
             disk = runCatching { MediaStore.open(app) }.getOrNull()
         }
     }
-    private val prefix = UUID.randomUUID().toString() + ":"
+    private val prefix = "vod2:"
     private val hits = AtomicLong()
     private var current = ""
     private val scope = CoroutineScope(SupervisorJob() + MediaStore.io)
     private data class Part(val key: String, val offset: Long, val bytes: Long, val start: Long, val end: Long)
     private val parts = linkedSetOf<Part>()
     private val ids = mutableMapOf<okhttp3.HttpUrl, String>()
-    fun mediaId(url: okhttp3.HttpUrl) = ids.getOrPut(url) { UUID.randomUUID().toString() }
+    fun mediaId(url: okhttp3.HttpUrl) = ids.getOrPut(url) {
+        android.util.Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(url.toString().toByteArray()), android.util.Base64.NO_WRAP)
+    }
 
     var ranges by mutableStateOf(emptyList<LongRange>())
         private set
@@ -133,7 +135,7 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
             parts.add(Part(key(id, spec), spec.position, loadEventInfo.bytesLoaded,
                 data.mediaStartTimeMs, data.mediaEndTimeMs))
             val merged = mutableListOf<LongRange>()
-            if (parts.size > 2048) parts.iterator().run { next(); remove() }
+            if (parts.size > 2048) parts.remove(parts.first())
             val active = prefix + id + ":"
             for (part in parts.filter { it.key.startsWith(active) }.sortedBy { it.start }) {
                 if (!cache.isCached(part.key, part.offset, part.bytes)) {
@@ -151,9 +153,5 @@ internal class SeekCache(context: Context, private val network: DataSource.Facto
 
     fun close() {
         scope.cancel()
-        MediaStore.scope.launch {
-            val cache = disk ?: return@launch
-            cache.keys.filter { it.startsWith(prefix) }.forEach { try { cache.removeResource(it) } catch (_: Cache.CacheException) { Log.w("LemurCache", "cleanup failed") } }
-        }
     }
 }

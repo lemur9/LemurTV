@@ -232,7 +232,7 @@ internal fun PlayerScreen(
             picking=false
             enable(true)
         }
-        if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show)
+        if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show && track != null)
         if (editingWords) {
             SettingEditor("屏蔽词 · 以逗号分隔",style["block"],false,{ editingWords = false }) {
                 style.save("block",it.trim())

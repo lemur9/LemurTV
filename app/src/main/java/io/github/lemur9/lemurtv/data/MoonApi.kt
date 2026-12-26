@@ -27,6 +27,10 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(16, TimeUnit.SECONDS).build()
 
+    private val commentsClient by lazy {
+        client.newBuilder().readTimeout(28, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
+    }
+
     private val covers = object : android.util.LruCache<String,ByteArray>(6 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
     }
@@ -78,7 +82,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
             else if (post != null) post(post.toString().toRequestBody("application/json".toMediaType()))
         }.build()
         return suspendCancellableCoroutine { cont ->
-            val call = client.newCall(req)
+            val call = (if (path.startsWith("danmaku/")) commentsClient else client).newCall(req)
             if (event != null || path == "search") call.timeout().timeout(40, TimeUnit.SECONDS)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

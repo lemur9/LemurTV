@@ -71,7 +71,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         resume = 0
         if (adjust) player.seekTo(mapped)
     }
-    private val media = playbackClient
+    private val media = playbackClient.newBuilder().addInterceptor(VodManifest).build()
     val cache = SeekCache(context, OkHttpDataSource.Factory(media).setUserAgent("LemurTV/1.0 Media3"))
     private val rewind = RewindCache(cache)
     val nextEpisode = NextEpisode(cache)
@@ -141,9 +141,12 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         it.player = player
     }
 
+    private var originalUrl = ""
+    private var startup = 0L
     private var retriedGateway = false
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
         started = SystemClock.elapsedRealtime()
+        originalUrl = url.toString()
         jumped = 0L
         val hls = isPlaylist(url)
         rewind.arm(false)
@@ -172,12 +175,19 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
 
     override fun onRenderedFirstFrame() {
+        if (!rendered) {
+            startup = SystemClock.elapsedRealtime() - started
+            PlaybackCosts.record(originalUrl, startup, 0)
+        }
         if (!rendered) Log.i("LemurCache", "firstFrameMs=${SystemClock.elapsedRealtime()-started} preload=${warmed && cache.readBytes > 0} diskKB=${cache.readBytes/1024}")
         rendered = true
         events.firstFrame()
     }
     override fun onPlaybackStateChanged(state: Int) {
-        if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady) stalls++
+        if (state == Player.STATE_BUFFERING && rendered && !seeking && playWhenReady) {
+            stalls++
+            PlaybackCosts.record(originalUrl, startup, stalls)
+        }
         if (state == Player.STATE_READY && seeking) seekReady()
         events.buffering(state == Player.STATE_BUFFERING)
         if (state == Player.STATE_ENDED) events.finished()
@@ -199,6 +209,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
             player.prepare()
             return
         }
+        PlaybackCosts.record(originalUrl, 17000, 5)
         events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
     }
     override fun play() = player.play()

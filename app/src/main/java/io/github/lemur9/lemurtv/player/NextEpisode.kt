@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /** A separate dispatcher lets cancellation stop only speculative requests. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class NextEpisode(private val cache: SeekCache) {
-    private val client = playbackClient.newBuilder().dispatcher(Dispatcher())
+    private val client = playbackClient.newBuilder().addInterceptor(VodManifest).dispatcher(Dispatcher())
         .callTimeout(22, TimeUnit.SECONDS).build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     var ads: AdFilter? = null
