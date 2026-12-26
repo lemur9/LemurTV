@@ -221,7 +221,7 @@ private fun CacheSettings(search: SearchState,report: (String)->Unit) {
             report("图片缓存已清空")
         }
     }
-    SettingRow("清理影片匹配结果") { Services.artwork.evictAll(); report("匹配缓存已清空") }
+    SettingRow("清理影片匹配结果") { Services.artwork.evictAll(); Tmdb.clear(); report("匹配缓存已清空") }
     SettingRow("清理搜索结果") { search.reset(); report("搜索缓存已清空") }
     SettingRow("清理已加载的弹幕") {
         io.github.lemur9.lemurtv.player.commentCache.evictAll()

@@ -81,16 +81,17 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
         status="正在匹配在线区间…"
         try {
             online=detect(source,number)
+            android.util.Log.d("LemurRanges","episode=$number matched=${online.size}")
             status=if (online.isEmpty()) "未匹配到在线区间" else "在线匹配   ·   ${online.size} 段"
         } catch (e:CancellationException) { throw e }
-        catch (_:Exception) { status="在线匹配失败，可手动标记" }
+        catch (e:Exception) { android.util.Log.d("LemurRanges","failed=${e.javaClass.simpleName}"); status="在线匹配失败，可手动标记" }
     }
 }
 
 private suspend fun detect(source:Source,number:Int):List<Segment> {
     val film=source.film
     val seasonInfo=seasonTitle(film.name.withoutYear(film.year()))
-    val id=Services.match(film,true)?.optLong("id")?.takeIf { it>0 } ?: return emptyList()
+    val id=Tmdb.resolve(film,true)?.substringAfter('/')?.toLongOrNull()?.takeIf { it>0 } ?: return emptyList()
     val season=seasonInfo.second?.toString() ?: Services["season"].ifBlank { "1" }
     val args=mapOf("season" to season,"episode" to number.toString())
     val result=mutableListOf<Segment>()

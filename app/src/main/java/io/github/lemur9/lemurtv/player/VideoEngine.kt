@@ -141,6 +141,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         it.player = player
     }
 
+    private var retriedGateway = false
     override fun load(url: HttpUrl, start: Long, autoplay: Boolean, speed: Float) {
         started = SystemClock.elapsedRealtime()
         jumped = 0L
@@ -152,6 +153,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         val item = MediaItem.Builder().setMediaId(token ?: cache.mediaId(target)).setUri(target.toString()).apply {
             if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
+        retriedGateway = false
         stalls = 0
         rendered = false
         seeking = false
@@ -187,6 +189,16 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         rewind.stop()
         nextEpisode.suspendWork()
         seeking = false
+        val http = generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode
+        if (!retriedGateway && http in listOf(502,503,504) && player.currentMediaItem != null) {
+            retriedGateway = true
+            Log.i("LemurPlayback","gateway=$http retry same source")
+            events.buffering(true)
+            player.prepare()
+            return
+        }
         events.failed(error.errorCodeName.removePrefix("ERROR_CODE_"))
     }
     override fun play() = player.play()

@@ -18,7 +18,7 @@ import io.github.lemur9.lemurtv.player.*
 @Composable
 internal fun Detail(
     film: Film, history: Film?, sync: HistorySync, search: SearchState, prefs: SharedPreferences,
-    saved: Boolean, toggle: (Source?) -> Unit, expired: () -> Unit
+    saved: Boolean, toggle: (Source?) -> Unit, expired: () -> Unit, openRelated: (Film) -> Unit
 ) {
     val service = search.service
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -82,7 +82,7 @@ internal fun Detail(
                 .thenByDescending { it.weight }.thenByDescending { it.episodes.size })
     }
     val timing = remember { SourceTiming() }
-    if (active == null) ProbeSources(timing, choices, episode)
+    if (active == null && panel != "简介") ProbeSources(timing, choices, episode)
     var initialKey by rememberSaveable { mutableStateOf<String?>(null) }
     val preferredKey = manual ?: original ?: initialKey
     val selected = if (preferredKey == null) choices.firstOrNull() else choices.find { it.key == preferredKey }
@@ -92,7 +92,19 @@ internal fun Detail(
     val entries = selected?.episodes.orEmpty()
     val count = entries.size
     val chosen = episode.coerceIn(1, count.coerceAtLeast(1))
-    val summary = selected?.description?.ifBlank { film.intro } ?: film.intro
+    var metadataReady by remember(film) { mutableStateOf(false) }
+    val credits by produceState<Credits?>(null,film) {
+        value = metadata { Tmdb.details(film) }
+        metadataReady = true
+        android.util.Log.d("LemurMeta","matched=${value!=null} people=${value?.people?.size} related=${value?.related?.size}")
+    }
+    val info = credits
+    val summary = info?.summary.orEmpty().ifBlank { selected?.description?.ifBlank { film.intro } ?: film.intro }
+    val season = seasonTitle(film.name.withoutYear(film.year())).second ?: 1
+    val episodeData by produceState<Map<Int,EpisodeInfo>>(emptyMap(),info?.ref,season,count>1) {
+        if (info != null && season in info.seasons && count>1)
+            value = metadata { Tmdb.episodes(info.ref,season) }.orEmpty()
+    }
     val failed = !current.loading && choices.isEmpty() && (current.failures > 0 || current.error.isNotBlank())
     val sourceMessage = when {
         current.loading -> "查找中  ${current.done}/${current.total}"
@@ -111,7 +123,7 @@ internal fun Detail(
     }
     val playing = active
     if (playing != null) {
-        PlayerScreen(playing, episode, start, choices, timing, sync, progress, service.api, { source, number ->
+        PlayerScreen(playing, episode, start, choices, timing, sync, progress, service.api, episodeData, { source, number ->
             manual = source.key
             direct = source
             episode = number
@@ -133,25 +145,23 @@ internal fun Detail(
     }
     BackHandler(panel.isNotEmpty()) { closePanel() }
     LaunchedEffect(Unit) { if (!resumeGrid || count <= 1) first.requestFocus() }
+    if (panel == "简介" && info != null) {
+        FilmGuide(film,info,season,summary,::closePanel,openRelated)
+        return
+    }
     Box(Modifier.fillMaxSize()) {
-        val backdrop by produceState<String?>(null, film) {
-            value = try { Services.backdrop(film, service.api.server) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-        }
-        val art = Modifier.fillMaxWidth().height(486.dp)
-        if (film.poster != null) Poster(film.poster, art, wide = true, backdrop = backdrop, detail = true)
-        else {
-            Artwork(film, art)
-            Box(art.background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
-                .background(Brush.verticalGradient(.52f to Color.Transparent, 1f to Night)))
+        if (metadataReady || !Tmdb.artworkReady) {
+            val cover = info?.poster ?: film.poster
+            if (cover != null) Poster(cover, Modifier.fillMaxSize(), wide = true,
+                backdrop = info?.backdrop, detail = true)
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 80.dp, vertical = 30.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("影片详情", 22, Mint, true)
                 if (history != null) Label(history.watched, 21, Color(0xffd4e1e6), modifier = Modifier.padding(start = 24.dp))
             }
-            HeroText(film.copy(info = selected?.film?.info?.ifBlank { film.info } ?: film.info,
+            HeroText(film.copy(rating = info?.rating?.takeIf { it.isNotBlank() }?.let { "TMDB $it" } ?: film.rating,
+                info = info?.facts?.takeIf { it.isNotEmpty() } ?: selected?.film?.info?.ifBlank { film.info } ?: film.info,
                 intro = summary.ifBlank { "暂无简介" }), detail = true)
             Spacer(Modifier.height(20.dp))
             Row(Modifier.offset(x = (-7).dp)) {
@@ -167,9 +177,13 @@ internal fun Detail(
                     if (failed) { result = Results(); retry++ } else if (count == 0) panel = "播放来源" else play(chosen)
                 }
                 Action(if (saved) "★  已收藏" else "☆  收藏", Modifier.focusProperties { down = sourceButton }, onClick = { toggle(selected) })
-                Action("全片简介", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
+                Action(if (info == null) "全片简介" else "影片资料", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
             }
-            Spacer(Modifier.height(78.dp))
+            Box(Modifier.height(78.dp).width(976.dp),contentAlignment=Alignment.CenterStart) {
+                info?.people?.takeIf { it.isNotEmpty() }?.let { people ->
+                    Label(people.take(5).joinToString("    ·    ") { it.name },21,Muted)
+                }
+            }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.14f)))
             Spacer(Modifier.height(10.dp))
             val sort = remember { FocusRequester() }
@@ -262,7 +276,7 @@ internal fun Detail(
                         }
                     }
                 }
-                val caption = entries[shown - 1]
+                val caption = episodeData.episodeCaption(shown, entries[shown - 1])
                 if (caption.replace(" ", "") !in setOf("$shown", "第${shown}集")) {
                     Label(caption, 21, Muted, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
                 }

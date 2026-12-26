@@ -36,6 +36,13 @@ internal data class Source(
         if (key == target.id.removePrefix("record:")) return true
         if (target.id.startsWith("douban:") && douban.isNotEmpty()) return target.id == "douban:$douban"
         if (target.id.startsWith("search:")) return key in target.searchSourceKeys || target.id == "search:$group" || target.id == "search:${searchGroup()}"
+        if (target.id.startsWith("tmdb:tv/")) {
+            val (base, season) = seasonTitle(film.name.withoutYear(film.year()))
+            val (wanted, number) = seasonTitle(target.name.withoutYear(target.year()))
+            return kind != "电影" && base.normalTitle() == wanted.normalTitle() &&
+                (season ?: 1) == (number ?: 1) &&
+                (film.year().isBlank() || target.year().isBlank() || film.year() == target.year())
+        }
         return film.titleKey() == target.titleKey() &&
             (film.year().isBlank() || target.year().isBlank() || target.year() == film.year()) &&
             !(target.info.endsWith("电影") && kind == "剧集") &&

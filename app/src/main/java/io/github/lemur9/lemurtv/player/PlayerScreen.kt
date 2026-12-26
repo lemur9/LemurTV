@@ -29,7 +29,7 @@ private val speeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 @Composable
 internal fun PlayerScreen(
     initial: Source, episode: Int, start: Long, sources: List<Source>, timing: SourceTiming, sync: HistorySync, progress: EpisodeProgress, api: MoonApi?,
-    changed: (Source, Int) -> Unit, close: () -> Unit
+    episodeData: Map<Int, EpisodeInfo>, changed: (Source, Int) -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -291,7 +291,8 @@ internal fun PlayerScreen(
                 LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(items) { i, item ->
                         Box {
-                            Control(item, i == cursor)
+                            val label = if (p.panel == "选集") episodeData.episodeCaption(i + 1, item) else item
+                            Control(label, i == cursor)
                             if (p.panel == "选集" && i + 1 != p.episode && progress.watched(i + 1)) {
                                 WatchedDot(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 10.dp), progress.finished(i + 1))
                             }

@@ -6,7 +6,7 @@ import kotlinx.coroutines.*
 
 internal const val COLUMNS = 7
 
-internal class DiscoveryState(channel: String, api: MoonApi, private val expired: () -> Unit) {
+internal class DiscoveryState(channel: String, api: MoonApi, private val history: () -> List<Film>, private val expired: () -> Unit) {
     private val repository = DiscoveryRepository(api)
     var query by mutableStateOf(Discovery(channel))
         private set
@@ -61,7 +61,11 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val expired
             delay(100)
             var emptyWindows = 0
             do {
-                val batch = withContext(Dispatchers.IO) { repository.page(filter,start) }
+                val recent = if (filter.section=="TMDB" && filter.quick=="为你推荐") history() else emptyList()
+                val batch = withContext(Dispatchers.IO) {
+                    if (filter.section=="TMDB") Tmdb.browse(filter,start,recent)
+                    else repository.page(filter,start)
+                }
                 currentCoroutineContext().ensureActive()
                 if (version != request) return
                 val known = films.mapTo(hashSetOf()) { it.id }

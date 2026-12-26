@@ -146,7 +146,7 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                 }
                 Spacer(Modifier.weight(1f))
                 if (state.row == 2) state.films.getOrNull(state.index)?.let {
-                    Label(it.name,21,Color.White,true,Modifier.widthIn(max=550.dp))
+                    Label(it.name,21,Color.White,true,Modifier.widthIn(max=if (q.channel=="电影") 370.dp else 550.dp))
                 }
                 val status = when {
                     state.busy -> "加载中…"
@@ -161,7 +161,6 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
             }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Label(when { q.calendar -> "星期"; q.advanced -> "筛选"; q.channel=="剧集" -> "类型"; else -> "地区" },21,Muted)
                 options.forEachIndexed { i,item ->
                     Chip(item,focused && field==null && state.row==1 && i==state.secondary,
                         if (q.advanced) fields.getOrNull(i) in q.filters.keys else q.quickOptions[i]==q.quick)
@@ -176,6 +175,7 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                 } else EmptyState(when {
                     state.busy -> if (q.calendar) "正在获取本周放送…" else "正在加载片单…"
                     q.calendar -> "当天暂无放送"
+                    q.quick=="为你推荐" -> "近期观看中暂无可匹配的同类作品"
                     else -> "暂无匹配影片"
                 })
             }

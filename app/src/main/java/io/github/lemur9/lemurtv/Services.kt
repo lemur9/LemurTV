@@ -51,6 +51,7 @@ internal object Services {
         values.forEach { (key,value) -> data.put(key,value) }
         vault.save(Session("services",data.toString(),""))
         config = data
+        if (values.keys.any { it in setOf("tmdb","key","tmdbImage") }) Tmdb.clear()
         if (values.keys.any { it in setOf("tmdb","tmdbImage","key","bgm","bgmRoute","bgmImage","bgmCdn") }) artwork.evictAll()
         if (values.keys.any { it in setOf("dan","danSite","danMode","token") }) io.github.lemur9.lemurtv.player.commentCache.evictAll()
     }
@@ -88,24 +89,7 @@ internal object Services {
             }
         }
 
-    suspend fun match(film: Film, tv: Boolean = false): JSONObject? {
-        val key = get("key")
-        if (key.isBlank() || get("tmdb").isBlank()) return null
-        val title = film.name.withoutYear(film.year()).let { if (tv) seasonTitle(it).first else it }
-        val args = mapOf("query" to title, "language" to "zh-CN") +
-            if (key.length < 60) mapOf("api_key" to key) else emptyMap()
-        val list = fetch(get("tmdb"),
-            "search/multi", args, if (key.length >= 60) key else "").getJSONArray("results")
-        for (i in 0 until list.length()) {
-            val item = list.getJSONObject(i)
-            if (item.optString("title",item.optString("name")).normalTitle() != title.normalTitle()) continue
-            val year = item.optString("release_date",item.optString("first_air_date")).take(4)
-            if (film.year().isNotEmpty() && year != film.year()) continue
-            if (!tv || item.optString("media_type") == "tv") return item
 
-        }
-        return null
-    }
 }
 
 
@@ -127,9 +111,6 @@ internal fun Services.picture(raw:String, server:String, anime:Boolean):String {
 internal suspend fun Services.backdrop(film:Film,server:String):String? {
     val id="$server|${film.titleKey()}|${film.year()}"
     artwork.get(id)?.let { return it }
-    val path=try { match(film)?.optString("backdrop_path") }
-        catch (e:CancellationException) { throw e } catch (_:Exception) { null }
-    if (get("tmdbImage").isNotBlank() && path!=null && path.startsWith("/") && !path.startsWith("//")) return (get("tmdbImage") + path).also { artwork.put(id,it) }
     if (get("bgm").isBlank() || get("bgmRoute") in listOf("","关闭")) return null
     val title=film.name.withoutYear(film.year())
     val list=fetch(get("bgm"),"search/subject/"+android.net.Uri.encode(title),

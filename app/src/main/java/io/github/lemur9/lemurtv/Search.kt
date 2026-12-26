@@ -50,7 +50,14 @@ internal class SearchState(
         results = Results()
         job = scope.launch {
             try {
-                if (live) delay(350)
+                if (live) {
+                    delay(800)
+                    launch {
+                        delay(700)
+                        if (query == name && input.composition == null &&
+                            input.text.toString().trim().take(100) == name) record(name)
+                    }
+                }
                 service.find(name).collect {
                     if (isActive && query == name) results = it
                 }
@@ -60,7 +67,7 @@ internal class SearchState(
         }
     }
     fun record(name: String) {
-        if (name.isBlank()) return
+        if (name.isBlank() || history.firstOrNull() == name) return
         history = (listOf(name) + history).distinct().take(12)
         prefs.edit().putString("recent", JSONArray(history).toString()).apply()
     }
@@ -107,7 +114,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
             if (value != null) {
                 last = ""
                 input.requestFocus()
-                state.input.setTextAndPlaceCursorAtEnd(value)
+                if (value.isBlank()) state.input.clearText() else state.submit(value)
             } else phoneButton.requestFocus()
         }
         onDispose {

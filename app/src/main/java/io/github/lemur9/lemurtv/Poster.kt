@@ -55,9 +55,7 @@ internal fun PosterProvider(api: MoonApi?, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
-                    backdrop: String? = null, detail: Boolean = false) {
-    val loader = checkNotNull(loaderKey.current)
+private fun imageModel(url: String): Any? {
     val api = posterApi.current
     val address = remember(url,api) {
         val raw = url.toHttpUrlOrNull()
@@ -75,6 +73,14 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
             if (address != null && api != null) value = api.siteCover(address) ?: address.toString()
         }
     }
+    return model
+}
+
+@Composable
+internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
+                    backdrop: String? = null, detail: Boolean = false) {
+    val loader = checkNotNull(loaderKey.current)
+    val model = imageModel(url)
     val context = LocalContext.current
     val request = remember(model, wide, context) {
         model?.let {
@@ -88,21 +94,34 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
     val loaded = state is AsyncImagePainter.State.Success
     Box(modifier.background(Brush.linearGradient(listOf(Color(0xff19323a), Color(0xff101c27))))) {
         if (wide) {
-            Image(painter, null, Modifier.matchParentSize().alpha(.44f), contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, -.52f))
-            if (backdrop != null && backdrop != url) {
-                val background = remember(backdrop) {
-                    ImageRequest.Builder(context).data(backdrop).size(1280, 720).crossfade(220).build()
+            Box(Modifier.matchParentSize().background(Night))
+            var backgroundFailed by remember(backdrop) { mutableStateOf(false) }
+            if (backdrop == null || backdrop == url || backgroundFailed) {
+                Box(Modifier.fillMaxWidth().height(if (detail) 486.dp else 540.dp)) {
+                    Image(painter, null, Modifier.matchParentSize().alpha(.56f),
+                        contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -.52f))
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                        .42f to Color.Transparent, 1f to Night)))
+                }
+            }
+            if (backdrop != null && backdrop != url && !backgroundFailed) {
+                val artwork = imageModel(backdrop)
+                val background = remember(artwork, context) {
+                    ImageRequest.Builder(context).data(artwork).size(1280, 720).crossfade(220).build()
                 }
                 AsyncImage(model = background, contentDescription = null, imageLoader = loader,
-                    modifier = Modifier.matchParentSize().alpha(.82f), contentScale = ContentScale.Crop)
+                    onError = { backgroundFailed = true },
+                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             }
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                0f to Night, .31f to Night.copy(.91f), .73f to Night.copy(.16f), 1f to Night.copy(.28f)))
-                .background(Brush.verticalGradient(0f to Night.copy(.64f), .42f to Color.Transparent, 1f to Night)))
+                0f to Night.copy(.95f), .35f to Night.copy(.82f), .61f to Night.copy(.46f), .78f to Night.copy(.12f), 1f to Night.copy(.08f)))
+                .background(Brush.verticalGradient(
+                    0f to Night.copy(.58f), .23f to Color.Transparent, .43f to Color.Transparent,
+                    .65f to Night.copy(if (detail) .66f else .49f),
+                    .91f to Night.copy(.71f), 1f to if (detail) Night.copy(.76f) else Night)))
         }
         val shape = RoundedCornerShape(17.dp)
-        val art = if (wide) Modifier.align(Alignment.CenterEnd).padding(end = 178.dp, top = if (detail) 0.dp else 78.dp)
+        val art = if (wide) Modifier.align(Alignment.TopEnd).padding(end = 178.dp, top = if (detail) 44.dp else 110.dp)
             .width(280.dp).height(398.dp).shadow(18.dp, shape).clip(shape)
             .background(Color(0xff142731)).border(1.dp, Color.White.copy(.16f), shape)
         else Modifier.matchParentSize()
@@ -113,6 +132,24 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
             }
             if (request != null) Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(0f, if (wide) 0f else -.28f))
+        }
+    }
+}
+
+@Composable
+internal fun PreloadArtwork(cover: String?, backdrop: String?) {
+    val loader = checkNotNull(loaderKey.current)
+    val context = LocalContext.current
+    listOfNotNull(cover, backdrop).distinct().forEach { url ->
+        key(url) {
+            val model = imageModel(url)
+            LaunchedEffect(model, loader) {
+                if (model != null) {
+                    val request = ImageRequest.Builder(context).data(model)
+                    if (url == cover) request.size(640, 920) else request.size(1280, 720)
+                    loader.execute(request.build())
+                }
+            }
         }
     }
 }

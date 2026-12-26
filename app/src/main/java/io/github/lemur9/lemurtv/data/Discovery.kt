@@ -10,7 +10,8 @@ private val shows = mapOf("全部" to "show", "国内" to "show_domestic", "国�
 private val charts = mapOf("热门电影" to "热门", "最新电影" to "最新", "豆瓣高分" to "豆瓣高分", "冷门佳片" to "冷门佳片")
 
 internal fun sectionsFor(channel: String) = when (channel) {
-    "电影" -> listOf("全部") + charts.keys
+    "电影" -> listOf("全部") + charts.keys + if (Tmdb.ready) listOf("TMDB") else emptyList()
+    "剧集" -> if (Tmdb.ready) listOf("全部","最近热门","TMDB") else listOf("全部","最近热门")
     "动漫" -> listOf("每日放送","番剧","剧场版")
     else -> listOf("全部","最近热门")
 }
@@ -29,14 +30,14 @@ private val years = buildList {
 internal data class Discovery(
     val channel: String,
     val section: String = sectionsFor(channel)[if (channel == "动漫") 0 else 1],
-    val quick: String = if (section == "每日放送") weekdays[LocalDate.now().dayOfWeek.value-1] else "全部",
+    val quick: String = if (section == "TMDB") "热门" else if (section == "每日放送") weekdays[LocalDate.now().dayOfWeek.value-1] else "全部",
     val filters: Map<String,String> = emptyMap()
 ) {
     val calendar get() = section == "每日放送"
     val advanced get() = section == "全部" || channel == "动漫" && !calendar
     val movie get() = channel == "电影" || section == "剧场版"
     val kind get() = if (movie) "movie" else "tv"
-    val quickOptions get() = when (channel) {
+    val quickOptions get() = if (section=="TMDB") listOf("热门","高分榜","为你推荐") else when (channel) {
         "动漫" -> weekdays
         "电影" -> options("华语 欧美 韩国 日本")
         "剧集" -> tvTypes.keys.toList()

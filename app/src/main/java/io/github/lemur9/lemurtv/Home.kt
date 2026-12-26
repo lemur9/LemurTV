@@ -6,7 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.graphics.Brush
+import io.github.lemur9.lemurtv.data.Tmdb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal val tabs = listOf("首页", "电影", "剧集", "动漫", "综艺", "我的", "搜索", "设置")
 
@@ -161,96 +162,116 @@ internal fun Home(
     LaunchedEffect(last) {
         if (!last.startsWith("row") || last.startsWith("row:${catalog.visible.keys.firstOrNull()}:")) scroll.animateScrollTo(0)
     }
-    Column(Modifier.fillMaxSize().onPreviewKeyEvent {
+    val artwork by key(film, Tmdb.artworkReady) {
+        produceState<Pair<String?, String?>?>(if (Tmdb.artworkReady) null else film.poster to null) {
+            if (Tmdb.artworkReady) {
+                val images = withTimeoutOrNull(3000) { metadata { Tmdb.featuredArt(film) } }
+                value = (images?.first ?: film.poster) to images?.second
+            }
+        }
+    }
+    if (featured.size > 1 && last != "resume" && last != "save" && !last.startsWith("feature:")) {
+        val next = featured[(feature + 1) % featured.size]
+        key(next, Tmdb.artworkReady) {
+            val upcoming by produceState<Pair<String?, String?>?>(null) {
+                delay(1600)
+                if (owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    val images = if (Tmdb.artworkReady) withTimeoutOrNull(3000) {
+                        metadata { Tmdb.featuredArt(next) }
+                    } else null
+                    value = (images?.first ?: next.poster) to images?.second
+                }
+            }
+            upcoming?.let { PreloadArtwork(it.first, it.second) }
+        }
+    }
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent {
         waitingForHistory = false
         false
-    }.verticalScroll(scroll).padding(bottom = 70.dp)) {
-        Box(Modifier.fillMaxWidth().height(540.dp)) {
-            if (film.poster != null) Poster(film.poster, Modifier.fillMaxSize(), wide = true)
-            else {
-                Artwork(film, Modifier.fillMaxSize())
-                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Night, Color.Transparent)))
-                    .background(Brush.verticalGradient(.48f to Color.Transparent, 1f to Night)))
-            }
-            Column {
-                Header({ tag ->
-                    val tab = when (tag) {
-                        "tab:首页" -> Modifier.focusRequester(homeTab)
-                        "tab:$returnTab" -> Modifier.focusRequester(returning)
-                        else -> Modifier
-                    }
-                    target(tag).then(tab).focusProperties { down = resume }
-                }) { if (it == "首页") resume.requestFocus() else {
-                    last = "featured"
-                    navigate(it)
-                } }
-                Column(Modifier.padding(start = 80.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label(if (catalog.featured.isEmpty()) "上次观看" else "今日精选", 22, Mint, true)
-                        Spacer(Modifier.width(20.dp))
-                        repeat(featured.size) { index ->
-                            Action("0${index + 1}", target("feature:$index").focusRequester(numbers[index]).focusProperties {
-                                up = homeTab
-                                down = resume
-                                if (index == 0) left = FocusRequester.Cancel
-                                if (index == featured.lastIndex) right = FocusRequester.Cancel
-                            }, true, index == feature.coerceIn(featured.indices)) {
-                                feature = index
+    }.verticalScroll(scroll)) {
+        artwork?.first?.let { Poster(it, Modifier.fillMaxWidth().height(900.dp), wide = true, backdrop = artwork?.second) }
+        Column(Modifier.fillMaxWidth().padding(bottom = 70.dp)) {
+            Box(Modifier.fillMaxWidth().height(540.dp)) {
+                Column {
+                    Header({ tag ->
+                        val tab = when (tag) {
+                            "tab:首页" -> Modifier.focusRequester(homeTab)
+                            "tab:$returnTab" -> Modifier.focusRequester(returning)
+                            else -> Modifier
+                        }
+                        target(tag).then(tab).focusProperties { down = resume }
+                    }) { if (it == "首页") resume.requestFocus() else {
+                        last = "featured"
+                        navigate(it)
+                    } }
+                    Column(Modifier.padding(start = 80.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label(if (catalog.featured.isEmpty()) "上次观看" else "今日精选", 22, Mint, true)
+                            Spacer(Modifier.width(20.dp))
+                            repeat(featured.size) { index ->
+                                Action("0${index + 1}", target("feature:$index").focusRequester(numbers[index]).focusProperties {
+                                    up = homeTab
+                                    down = resume
+                                    if (index == 0) left = FocusRequester.Cancel
+                                    if (index == featured.lastIndex) right = FocusRequester.Cancel
+                                }, true, index == feature.coerceIn(featured.indices)) {
+                                    feature = index
+                                }
                             }
                         }
-                    }
-                    HeroText(film.copy(intro = if (film.positionMs > 0) film.watched else film.intro))
-                    if (film.progress > 0) Box(Modifier.width(400.dp).padding(top = 14.dp).height(4.dp)
-                        .background(Color.White.copy(.18f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress).background(Mint))
-                    }
-                    Spacer(Modifier.height(if (film.progress > 0) 16.dp else 34.dp))
-                    Row(Modifier.offset(x = (-7).dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Action("▶  ${film.action}", target("resume").focusRequester(resume).focusProperties {
-                            up = numbers.first()
-                            left = FocusRequester.Cancel
-                            down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
-                        }) { open(film) }
-                        Action(if (saved(film)) "★  已收藏" else "☆  收藏", target("save").focusProperties {
-                            up = numbers.first()
-                            right = FocusRequester.Cancel
-                            down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
-                        }) { toggle(film) }
-                    }
-                }
-            }
-        }
-        shelves.take(if (expanded) Int.MAX_VALUE else 1).forEachIndexed { row, (title, items) ->
-            key(title) {
-                Column(Modifier.padding(horizontal = 80.dp)) {
-                    Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ShelfTitle(title)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                        items.forEachIndexed { index, item ->
-                            val card = target("row:$title:${item.id}")
-                            val first = title == "继续观看" && index == 0
-                            val slot = card.focusRequester(cards[row][index])
-                                .then(if (first) Modifier.focusRequester(landing) else Modifier)
-                                .focusProperties {
-                                    if (index == 0) left = FocusRequester.Cancel
-                                    if (index == items.lastIndex) right = FocusRequester.Cancel
-                                    up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
-                                    if (expanded && row < cards.lastIndex) {
-                                        val next = cards[row + 1]
-                                        down = next[minOf(index, next.lastIndex)]
-                                    } else if (banner.isEmpty()) down = FocusRequester.Cancel
-                                }
-                            FilmCard(item, title == "继续观看", slot) { open(item) }
+                        HeroText(film.copy(intro = if (film.positionMs > 0) film.watched else film.intro))
+                        if (film.progress > 0) Box(Modifier.width(400.dp).padding(top = 14.dp).height(4.dp)
+                            .background(Color.White.copy(.18f))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress).background(Mint))
+                        }
+                        Spacer(Modifier.height(if (film.progress > 0) 16.dp else 34.dp))
+                        Row(Modifier.offset(x = (-7).dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Action("▶  ${film.action}", target("resume").focusRequester(resume).focusProperties {
+                                up = numbers.first()
+                                left = FocusRequester.Cancel
+                                down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                            }) { open(film) }
+                            Action(if (saved(film)) "★  已收藏" else "☆  收藏", target("save").focusProperties {
+                                up = numbers.first()
+                                right = FocusRequester.Cancel
+                                down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                            }) { toggle(film) }
                         }
                     }
-                    Spacer(Modifier.height(44.dp))
                 }
             }
-        }
-        if (banner.isNotEmpty()) FailureNotice(banner, Modifier.padding(horizontal = 80.dp)) {
-            Action("重新加载", compact = true) { retry() }
+            shelves.take(if (expanded) Int.MAX_VALUE else 1).forEachIndexed { row, (title, items) ->
+                key(title) {
+                    Column(Modifier.padding(horizontal = 80.dp)) {
+                        Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ShelfTitle(title)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                            items.forEachIndexed { index, item ->
+                                val card = target("row:$title:${item.id}")
+                                val first = title == "继续观看" && index == 0
+                                val slot = card.focusRequester(cards[row][index])
+                                    .then(if (first) Modifier.focusRequester(landing) else Modifier)
+                                    .focusProperties {
+                                        if (index == 0) left = FocusRequester.Cancel
+                                        if (index == items.lastIndex) right = FocusRequester.Cancel
+                                        up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
+                                        if (expanded && row < cards.lastIndex) {
+                                            val next = cards[row + 1]
+                                            down = next[minOf(index, next.lastIndex)]
+                                        } else if (banner.isEmpty()) down = FocusRequester.Cancel
+                                    }
+                                FilmCard(item, title == "继续观看", slot) { open(item) }
+                            }
+                        }
+                        Spacer(Modifier.height(44.dp))
+                    }
+                }
+            }
+            if (banner.isNotEmpty()) FailureNotice(banner, Modifier.padding(horizontal = 80.dp)) {
+                Action("重新加载", compact = true) { retry() }
+            }
         }
     }
 }

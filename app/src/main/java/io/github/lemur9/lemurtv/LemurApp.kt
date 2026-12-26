@@ -50,9 +50,10 @@ private fun Browse(account: Account, catalog: Catalog) {
     var page by rememberSaveable { mutableStateOf("首页") }
     var returnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var film by remember { mutableStateOf<Film?>(null) }
+    val trail = remember { mutableStateListOf<Film>() }
     val holder = rememberSaveableStateHolder()
     fun back() {
-        if (film != null) film = null
+        if (film != null) film = trail.removeLastOrNull()
         else {
             if (page == "搜索") {
                 search.reset()
@@ -85,7 +86,7 @@ private fun Browse(account: Account, catalog: Catalog) {
     }
     val discovery = remember(page, search.service) {
         if (page in io.github.lemur9.lemurtv.data.channels) search.service.let {
-            DiscoveryState(page, it.api, account::sessionExpired)
+            DiscoveryState(page, it.api, { sync.history.films }, account::sessionExpired)
         } else null
     }
     val target = film
@@ -94,8 +95,16 @@ private fun Browse(account: Account, catalog: Catalog) {
             it.id == target.id || (it.titleKey() == target.titleKey() &&
                 it.year().isNotEmpty() && it.year() == target.year())
         }
-        Detail(target, record, sync, search, local, saved(target), { toggle(target, it) },
-            account::sessionExpired)
+        key(target.id) {
+            Detail(target, record, sync, search, local, saved(target), { toggle(target, it) },
+                account::sessionExpired) { next ->
+                if (target.id != next.id) {
+                    if (trail.size >= 12) trail.removeAt(0)
+                    trail.add(target)
+                    film = next
+                }
+            }
+        }
     } else holder.SaveableStateProvider(page) {
         when (page) {
             "首页" -> Home(catalog, returnTab, { returnTab = null }, account::retry, ::saved, { toggle(it) }, { page = it }, { film = it })
