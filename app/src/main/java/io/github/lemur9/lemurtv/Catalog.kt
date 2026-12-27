@@ -38,5 +38,7 @@ internal data class Catalog(
         if (title != "继续观看") cards else cards.sortedWith(compareBy<Film> {
             it.durationMs > 0 && it.durationMs - it.positionMs <= 5000
         }.thenByDescending { it.savedAt })
-    }.entries.sortedBy { it.key != "继续观看" }.associate { it.toPair() }.filterValues { it.isNotEmpty() }.mapValues { it.value.take(5) }
+    }.entries.sortedBy { it.key != "继续观看" }.associate { it.toPair() }.filterValues { it.isNotEmpty() }.mapValues { (name, items) ->
+        items.take(if (name == "继续观看") 20 else 25)
+    }
 }

@@ -54,7 +54,7 @@ internal class HomeCache(context: Context) {
         rows.forEach { (name, films) ->
             if (name == "继续观看") return@forEach
             if (films.isEmpty()) output.remove(name)
-            else output.put(name, JSONObject().put("at", System.currentTimeMillis()).put("films", encode(films.take(15))))
+            else output.put(name, JSONObject().put("at", System.currentTimeMillis()).put("films", encode(films.take(WINDOW))))
         }
         store.save(Session("recommendations", JSONObject().put("rows", output).toString(), owner))
     }

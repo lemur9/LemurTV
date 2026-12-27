@@ -116,11 +116,8 @@ internal fun Home(
     val homeTab = remember { FocusRequester() }
     val numbers = remember(featured.size) { List(featured.size) { FocusRequester() } }
     val shelves = catalog.visible.entries.toList()
-    val cards = shelves.map { shelf ->
-        key(shelf.key) {
-            shelf.value.map { item -> key(item.id) { remember { FocusRequester() } } }
-        }
-    }
+    val cards = shelves.map { shelf -> key(shelf.key) { remember { FocusRequester() } } }
+    var screenColumn by rememberSaveable { mutableIntStateOf(0) }
     val hasHistory = "继续观看" in catalog.visible
     var waitingForHistory by remember { mutableStateOf(returnTab == null && !hasHistory && last == "landing") }
     LaunchedEffect(hasHistory) {
@@ -133,7 +130,7 @@ internal fun Home(
         if (!hasHistory || !landing.requestFocus()) resume.requestFocus()
     }
     val owner = LocalContext.current as androidx.lifecycle.LifecycleOwner
-    LaunchedEffect(featured.map { it.id }, last) {
+    LaunchedEffect(featured.map { it.id }, last.substringBefore(":")) {
         if (featured.size < 2 || last == "resume" || last == "save" || last.startsWith("feature:")) return@LaunchedEffect
         while (true) {
             delay(6000)
@@ -238,12 +235,12 @@ internal fun Home(
                             Action("▶  ${film.action}", target("resume").focusRequester(resume).focusProperties {
                                 up = numbers.first()
                                 left = FocusRequester.Cancel
-                                down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                                down = cards.firstOrNull() ?: FocusRequester.Cancel
                             }) { open(film) }
                             Action(if (saved(film)) "★  已收藏" else "☆  收藏", target("save").focusProperties {
                                 up = numbers.first()
                                 right = FocusRequester.Cancel
-                                down = cards.firstOrNull()?.firstOrNull() ?: FocusRequester.Cancel
+                                down = cards.firstOrNull() ?: FocusRequester.Cancel
                             }) { toggle(film) }
                         }
                     }
@@ -251,33 +248,24 @@ internal fun Home(
             }
             shelves.take(if (expanded) Int.MAX_VALUE else 1).forEachIndexed { row, (title, items) ->
                 key(title) {
-                    Column(Modifier.padding(horizontal = 80.dp)) {
-                        Row(Modifier.fillMaxWidth().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ShelfTitle(title)
+                    val tag = "row:$title:"
+                    val remembered = last.takeIf { it.startsWith(tag) }?.removePrefix(tag)
+                    val entry = Modifier.focusRequester(cards[row])
+                        .then(if (title == "继续观看") Modifier.focusRequester(landing) else Modifier)
+                        .then(if (remembered != null) Modifier.focusRequester(initial) else Modifier)
+                        .focusProperties {
+                            up = cards.getOrNull(row - 1) ?: resume
+                            if (expanded && row < cards.lastIndex) down = cards[row + 1]
+                            else if (banner.isEmpty()) down = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                            items.forEachIndexed { index, item ->
-                                key(item.id) {
-                                    val card = target("row:$title:${item.id}")
-                                    val first = title == "继续观看" && index == 0
-                                    val slot = card.focusRequester(cards[row][index])
-                                        .then(if (first) Modifier.focusRequester(landing) else Modifier)
-                                        .focusProperties {
-                                            if (index == 0) left = FocusRequester.Cancel
-                                            if (index == items.lastIndex) right = FocusRequester.Cancel
-                                            up = cards.getOrNull(row - 1)?.let { it[minOf(index, it.lastIndex)] } ?: resume
-                                            if (expanded && row < cards.lastIndex) {
-                                                val next = cards[row + 1]
-                                                down = next[minOf(index, next.lastIndex)]
-                                            } else if (banner.isEmpty()) down = FocusRequester.Cancel
-                                        }
-                                    FilmCard(item, title == "继续观看", slot) { open(item) }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(44.dp))
-                    }
+                    HomeShelf(title, items, entry, remembered,
+                        column = { if (last.startsWith("row:")) screenColumn else 0 },
+                        select = { id, column ->
+                            screenColumn = column
+                            last = tag + id
+                        }, open = open)
                 }
             }
             if (banner.isNotEmpty()) FailureNotice(banner, Modifier.padding(horizontal = 80.dp)) {

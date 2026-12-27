@@ -84,12 +84,13 @@ internal fun RatingBadge(rating: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, open: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, rowFocus: Boolean? = null, open: () -> Unit) {
+    var ownFocus by remember { mutableStateOf(false) }
+    val focused = rowFocus ?: ownFocus
     val zoom = animateFloatAsState(if (focused) 1.035f else 1f, tween(135), label = "cardFocus")
     Column(
         modifier.width(270.dp).graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }
-            .onFocusChanged { focused = it.isFocused }.clickable(remember { MutableInteractionSource() }, indication = null, onClick = open)
+            .onFocusChanged { ownFocus = it.isFocused }.clickable(remember { MutableInteractionSource() }, indication = null, onClick = open)
     ) {
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.fillMaxWidth().height(150.dp).clip(shape)

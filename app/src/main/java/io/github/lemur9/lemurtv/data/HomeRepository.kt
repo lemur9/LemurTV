@@ -23,7 +23,7 @@ internal class HomeRepository(private val api: MoonApi) {
     }
 
     private suspend fun category(kind: String, group: String, type: String, label: String): List<Film> {
-        return DiscoveryRepository(api).chart(kind,group,type,label,0,15).films
+        return DiscoveryRepository(api).chart(kind,group,type,label,0,WINDOW).films
     }
 
     fun parseRecords(records: JSONObject, grouped: Boolean = true): List<Film> {

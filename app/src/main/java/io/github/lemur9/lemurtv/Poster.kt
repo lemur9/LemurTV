@@ -153,3 +153,13 @@ internal fun PreloadArtwork(cover: String?, backdrop: String?) {
         }
     }
 }
+
+@Composable
+internal fun PreloadCard(url: String) {
+    val loader = checkNotNull(loaderKey.current)
+    val context = LocalContext.current
+    val model = imageModel(url)
+    LaunchedEffect(model, loader) {
+        if (model != null) loader.execute(ImageRequest.Builder(context).data(model).size(360, 520).build())
+    }
+}
