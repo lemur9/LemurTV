@@ -47,38 +47,46 @@ internal class HomeRepository(private val api: MoonApi) {
             .let { if (grouped) it.distinctBy { film -> film.titleKey() to film.year() } else it }.toList()
     }
 
-    suspend fun load(cached: Map<String,List<Film>>, history: suspend () -> List<Film>, publish: (Map<String,List<Film>>, List<String>, Boolean) -> Unit) = coroutineScope {
-        val requests = linkedMapOf<String, suspend () -> List<Film>>(
-            "继续观看" to history,
+    fun charts(): Map<String, suspend () -> List<Film>> {
+        val source = if (Services["dataRoute"] == "原生接口") Services["direct"]
+            else Services.station("dataRoute", "douban", api.server)
+        if (source.isBlank()) return emptyMap()
+        return linkedMapOf(
             "热门电影" to { category("movie", "热门", "全部", "电影") },
             "热门剧集" to { category("tv", "tv", "tv", "剧集") },
             "热门综艺" to { category("tv", "show", "show", "综艺") },
             "热门动漫" to { category("tv", "tv", "tv_animation", "动漫") },
             "纪录片" to { category("tv", "tv", "tv_documentary", "纪录片") }
         )
-        val source = if (Services["dataRoute"] == "原生接口") Services["direct"]
-            else Services.station("dataRoute", "douban", api.server)
-        if (source.isBlank()) {
-            requests.keys.retainAll(setOf("继续观看"))
-        }
+    }
+
+    suspend fun load(cached: Map<String,List<Film>>, history: suspend () -> List<Film>, publish: (Map<String,List<Film>>, List<String>, Boolean) -> Unit) = coroutineScope {
+        val requests = linkedMapOf("继续观看" to history)
+        requests.putAll(charts())
         val rows = requests.keys.associateWith { cached[it].orEmpty() }.toMutableMap()
         val missing = mutableListOf<String>()
         if (cached.isNotEmpty()) publish(rows.toMap(), emptyList(), false)
         requests.map { (title, fetch) ->
             launch {
-                suspend fun read(): List<Film>? = try {
-                    withContext(Dispatchers.Default) { fetch() }
+                val result = try {
+                    if (title == "继续观看") fetch()
+                    else withTimeoutOrNull(8000) {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                fetch()
+                            } catch (error: ApiFailure) {
+                                if (error.status !in listOf(502, 503, 504)) throw error
+                                delay(700)
+                                fetch()
+                            }
+                        }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Expired) {
                     throw e
                 } catch (_: Exception) {
                     null
-                }
-                var result = read()
-                if (result == null && title != "继续观看") {
-                    delay(700)
-                    result = read()
                 }
                 if (result == null) missing.add(title) else rows[title] = result
                 publish(rows.toMap(), missing.toList(), title == "继续观看")

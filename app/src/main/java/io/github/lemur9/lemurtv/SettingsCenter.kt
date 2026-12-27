@@ -30,7 +30,7 @@ private fun homeSettings(): List<String> {
 }
 
 @Composable
-internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchState, back: () -> Unit, navigate: (String) -> Unit) {
+internal fun SettingsCenter(account: Account, search: SearchState, back: () -> Unit, navigate: (String) -> Unit) {
     val remote = (androidx.activity.compose.LocalActivity.current as MainActivity).remote
     val fields = remember(remote.revision) { (labels.keys - choices.keys).associateWith { TextFieldState(Services[it]) } }
     val options = remember(remote.revision) {
@@ -54,6 +54,12 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
     val writes = remember { kotlinx.coroutines.sync.Mutex() }
     var queued by remember { mutableIntStateOf(0) }
     var status by remember(remote.revision) { mutableStateOf(if (remote.revision > 0 && page=="手机配置") "手机配置已生效" else "") }
+    LaunchedEffect(status) {
+        if (status == "已保存" || status == "手机配置已生效") {
+            delay(1500)
+            status = ""
+        }
+    }
     fun update(key: String, value: String) {
         fun render(v: String) {
             if (key in choices) options[key] = v.ifBlank { choices.getValue(key).first() }
@@ -93,7 +99,7 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
             val target = if (tag == "tab:设置") Modifier.focusRequester(header) else Modifier
             target.focusProperties { down = menus.getValue(page) }
         }, "设置") { if (it == "设置") menus.getValue(page).requestFocus() else leave(it) }
-        Row(Modifier.weight(1f).padding(horizontal=80.dp),horizontalArrangement=Arrangement.spacedBy(40.dp)) {
+        Row(Modifier.weight(1f).padding(start=80.dp,end=80.dp,bottom=28.dp),horizontalArrangement=Arrangement.spacedBy(40.dp)) {
             Column(Modifier.width(320.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 sections.keys.forEach { name ->
                     SettingRow(name,modifier=Modifier.fillMaxWidth().focusRequester(menus.getValue(name))
@@ -102,20 +108,29 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                 }
             }
             key(page) {
+                val bottomActions = page == "账户与设备" || page == "关于与更新"
                 Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff101b24),RoundedCornerShape(22.dp))
-                    .padding(32.dp).verticalScroll(rememberScrollState()).focusRequester(content)
+                    .padding(32.dp).then(if (bottomActions) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                    .focusRequester(content)
                     .onFocusChanged { inside = it.hasFocus }.focusGroup(),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         ShelfTitle(page,29)
+                        val note = when (page) {
+                            "片头与片尾" -> if (options["intro"] == "开启") "需配置 TMDB，识别服务会收到影片编号" else ""
+                            "清理缓存" -> "保留观看历史和收藏"
+                            "影片资料" -> "留空则不启用"
+                            else -> ""
+                        }
+                        if (note.isNotEmpty() && message.isEmpty()) Label(note,19,Muted,modifier=Modifier.padding(start=24.dp))
                         Spacer(Modifier.weight(1f))
-                        if (status.isNotEmpty()) Label(status,21,Mint)
+                        if (message.isNotEmpty()) Label(message,21,Mint) else if (status.isNotEmpty()) Label(status,21,Mint)
                     }
                     when (page) {
                         "手机配置" -> PhoneSettings(remote)
-                        "账户与设备" -> DeviceSettings(account,catalog)
+                        "账户与设备" -> DeviceSettings(account)
                         "关于与更新" -> UpdateSettings()
-                        "清理缓存" -> CacheSettings(search) { message=it }
+                        "清理缓存" -> CacheSettings(search, account.cache) { message=it }
                         else -> sections.getValue(page).forEach { k ->
                             if (!visible(k,options)) return@forEach
                             val list = choices[k]
@@ -143,37 +158,6 @@ internal fun SettingsCenter(account: Account, catalog: Catalog, search: SearchSt
                     }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(start=472.dp,end=80.dp).height(72.dp)) {
-            Label(message.ifBlank {
-                when (page) {
-                    "视频缓冲" -> when (options["buffer"]) {
-                        "低" -> "提前加载 15 秒，保留已播画面 15 秒"
-                        "高" -> "提前加载 60 秒，保留已播画面 40 秒"
-                        "超高" -> "提前加载 120 秒，保留已播画面 60 秒"
-                        "自定义" -> ""
-                        "智能" -> "设备内存较小时会减少缓冲"
-                        else -> "提前加载 30 秒，保留已播画面 30 秒"
-                    }
-                    "片头与片尾" -> if (options["intro"]=="开启") "需要在影片资料中配置 TMDB，识别服务将收到影片编号" else ""
-                    "弹幕","片单与海报","动漫与放送" -> {
-                        val mode = when (page) {
-                            "弹幕" -> "danMode"
-                            "片单与海报" -> "dataRoute"
-                            else -> "scheduleMode"
-                        }
-                        when (options[mode]) {
-                            FOLLOW_SITE -> "使用 ${account.address}"
-                            CUSTOM_SITE -> "填写兼容站点的 HTTPS 根地址"
-                            "关闭" -> ""
-                            else -> "仅填写可信的 HTTPS 地址"
-                        }
-                    }
-                    "影片资料" -> "仅填写可信的 HTTPS 地址，留空不连接"
-                    "清理缓存" -> "不会删除观看历史或收藏"
-                    else -> ""
-                }
-            },20,if (message.isBlank()) Muted else Mint,modifier=Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
         }
     }
     LaunchedEffect(Unit) { first.requestFocus() }

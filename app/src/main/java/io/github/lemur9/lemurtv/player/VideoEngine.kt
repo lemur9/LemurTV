@@ -185,6 +185,8 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         it.player = player
     }
 
+    fun rangeItem() = player.currentMediaItem
+    fun rangeManifest() = player.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest
     private var originalUrl = ""
     private var startup = 0L
     private var retriedNetwork = false

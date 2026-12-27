@@ -22,7 +22,8 @@ internal class CloudShelf(
     private val lock = Mutex()
     private var writer: Job? = null
     private var retry: Job? = null
-    private var lastRead = 0L
+    var lastRead by mutableLongStateOf(0L)
+        private set
 
     private fun retryHistory() {
         if (path != "playrecords" || retry?.isActive == true || pending().isEmpty()) return

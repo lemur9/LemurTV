@@ -6,7 +6,8 @@ import kotlinx.coroutines.*
 
 internal const val COLUMNS = 7
 
-internal class DiscoveryState(channel: String, api: MoonApi, private val history: () -> List<Film>, private val expired: () -> Unit) {
+internal class DiscoveryState(channel: String, api: MoonApi, private val cache: HomeCache, private val owner: String,
+                              private val history: () -> List<Film>, private val expired: () -> Unit) {
     private val repository = DiscoveryRepository(api)
     var query by mutableStateOf(Discovery(channel))
         private set
@@ -30,6 +31,8 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val history
     fun select(next: Discovery) {
         if (next == query) return
         query = next
+        allowRecovery = true
+        temporaryFailure = false
         secondary = next.quickOptions.indexOf(next.quick).coerceAtLeast(0)
         index = 0
         top = 0
@@ -40,8 +43,18 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val history
         request++
     }
 
+    private var allowRecovery = true
+    private var temporaryFailure = false
+
+    fun recover() {
+        if (temporaryFailure && allowRecovery && error.isNotEmpty() && !busy && !end) {
+            allowRecovery = false
+            request++
+        }
+    }
+
     fun more() {
-        if (!busy && !end) request++
+        if (!busy && !end) { allowRecovery = true; request++ }
     }
 
     fun move(target: Int) {
@@ -62,12 +75,20 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val history
             var emptyWindows = 0
             do {
                 val recent = if (filter.section=="TMDB" && filter.quick=="为你推荐") history() else emptyList()
-                val batch = withContext(Dispatchers.IO) {
-                    if (filter.section=="TMDB") Tmdb.browse(filter,start,recent)
-                    else repository.page(filter,start)
+                val offset = start
+                suspend fun loadPage() = withContext(Dispatchers.IO) {
+                    cache.page(owner, filter, offset) {
+                        if (filter.section=="TMDB") Tmdb.browse(filter,offset,recent)
+                        else repository.page(filter,offset)
+                    }
                 }
+                val batch = if (films.isEmpty()) {
+                    withTimeoutOrNull(8_000L) { loadPage() } ?: throw ApiFailure("片单加载超时")
+                } else loadPage()
                 currentCoroutineContext().ensureActive()
                 if (version != request) return
+                allowRecovery = true
+                temporaryFailure = false
                 val known = films.mapTo(hashSetOf()) { it.id }
                 val extra = batch.films.filter { it.id !in known }
                 android.util.Log.i("LemurBrowse", "${filter.channel}/${filter.section}/${filter.quick} filters=${filter.filters} start=$start raw=${batch.count} added=${extra.size}")
@@ -84,6 +105,9 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val history
         } catch (e: CancellationException) { throw e }
         catch (_: Expired) { expired() }
         catch (e: Exception) {
+            if (version != request) return
+            temporaryFailure = if (e is ApiFailure) e.status in 500..599 || e.reason == "片单加载超时"
+                else e is java.io.IOException && e !is javax.net.ssl.SSLException
             error = (e as? ApiFailure)?.reason ?: "片单加载失败"
             android.util.Log.w("LemurBrowse", "${filter.section} ${e.javaClass.simpleName} $error")
         } finally {

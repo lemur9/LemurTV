@@ -45,6 +45,15 @@ internal fun Profile(
         "等待同步" in status || "同步中" in status -> "同步中"
         else -> "已同步"
     }
+    val retry = state == "同步失败" || state == "待同步"
+    val above = if (retry && !editing) accountActions else header
+    var retryFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(retry) {
+        if (!retry && retryFocused) {
+            retryFocused = false
+            tab.requestFocus()
+        }
+    }
     fun done() {
         checks = emptySet()
         editing = false
@@ -61,8 +70,8 @@ internal fun Profile(
                 tab.requestFocus()
             }
         } else {
-            grid.scrollToItem(0)
             tab.requestFocus()
+            grid.scrollToItem(0)
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -70,6 +79,7 @@ internal fun Profile(
             val modifier = if (tag == "tab:我的") Modifier.focusRequester(header) else Modifier
             modifier.focusProperties { down = tab }
         }, "我的") {
+            last = null
             if (it == "我的") tab.requestFocus() else navigate(it)
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 80.dp)) {
@@ -84,24 +94,28 @@ internal fun Profile(
                 Spacer(Modifier.width(22.dp))
                 Label(state, 20, if (state == "已同步") Mint else Muted)
                 Spacer(Modifier.weight(1f))
-                val actions = Modifier.focusProperties {
-                    up = header
-                    down = if (canManage) manage else tab
+                if (retry && !editing) {
+                    Action("重新同步", Modifier.focusRequester(accountActions).onFocusChanged { retryFocused = it.isFocused }.focusProperties {
+                        up = header
+                        down = if (canManage) manage else tab
+                    }, compact = true, keycap = true) {
+                        tab.requestFocus()
+                        sync.refresh()
+                    }
                 }
-                Action("同步", actions.focusRequester(accountActions), compact = true, keycap = true) { sync.refresh() }
             }
             Row(Modifier.fillMaxWidth().height(102.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!editing) {
-                    Action("我的收藏   ${favorites.size}", (if (!recent) Modifier.focusRequester(tab) else Modifier).focusProperties { up = header },
+                    Action("我的收藏   ${favorites.size}", (if (!recent) Modifier.focusRequester(tab) else Modifier).focusProperties { up = above },
                         selected = !recent, compact = true) { last = null; recent = false }
                     Action("观看历史   ${history.size}", (if (recent) Modifier.focusRequester(tab) else Modifier).focusProperties {
-                            up = header
-                            right = if (canManage) manage else accountActions
+                            up = above
+                            right = if (canManage) manage else if (retry) accountActions else FocusRequester.Cancel
                         },
                         selected = recent, compact = true) { last = null; recent = true }
                     Spacer(Modifier.weight(1f))
                     if (canManage) {
-                        Action("批量管理", Modifier.focusRequester(manage).focusProperties { up = accountActions }, compact = true) { last = null; editing = true }
+                        Action("批量管理", Modifier.focusRequester(manage).focusProperties { up = above }, compact = true) { last = null; editing = true }
                     }
                 } else {
                     Action("完成", Modifier.focusRequester(tab), compact = true) { done() }
@@ -110,14 +124,13 @@ internal fun Profile(
                         checks = if (all) emptySet() else items.map { it.id }.toSet()
                     }
                     Spacer(Modifier.weight(1f))
-                    Label("已选 ${selected.size} 部", 21, Muted)
-                    if (selected.isNotEmpty()) Action(if (recent) "删除记录" else "取消收藏") { pending = selected }
+                    Label("已选 ${selected.size} 部", 21, if (selected.isEmpty()) Muted else Mint)
+                    Spacer(Modifier.width(14.dp))
+                    if (selected.isNotEmpty()) Action(if (recent) "删除记录" else "取消收藏", compact = true, keycap = true) { pending = selected }
                 }
             }
             if (items.isEmpty() && shelf.status == "同步失败") {
-                LoadFailure("暂时无法获取云端数据") {
-                    Action("重新同步") { tab.requestFocus(); sync.refresh() }
-                }
+                EmptyState("暂时无法获取云端数据")
             } else if (items.isEmpty()) EmptyState(when (shelf.status) {
                 "同步中" -> "正在同步…"
                 else -> if (recent) "暂无观看记录" else "暂无收藏"
@@ -152,18 +165,26 @@ internal fun Profile(
     if (pending.isNotEmpty()) {
         val accepted = remember { mutableStateOf(false) }
         val density = LocalDensity.current
-        Dialog(onDismissRequest = { pending = emptyList() }) {
+        Dialog(onDismissRequest = { pending = emptyList() }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             CompositionLocalProvider(LocalDensity provides density) {
                 val cancel = remember { FocusRequester() }
-                Column(Modifier.width(650.dp).background(Night, RoundedCornerShape(24.dp)).padding(36.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    val action = if (recent) "删除观看记录" else "取消收藏"
-                    Label("$action · ${pending.size} 部", 32, bold = true)
-                    Label(pending.joinToString("、") { it.name }, 22, Muted)
-                    Label("将同步移除这些作品在所有来源的" + if (recent) "记录" else "收藏", 21, Muted)
-                    Row {
-                        Action("取消", Modifier.focusRequester(cancel)) { pending = emptyList() }
-                        Action(action) {
+                val action = if (recent) "删除记录" else "取消收藏"
+                val title = if (recent) "删除观看记录" else "取消收藏"
+                Column(Modifier.width(640.dp).background(Color(0xff101b24), RoundedCornerShape(24.dp)).padding(34.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Label(title, 30, bold = true)
+                        Spacer(Modifier.weight(1f))
+                        Label("${pending.size} 部", 21, Mint, true)
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    val names = pending.take(2).joinToString("、") { "《${it.name}》" }
+                    Label(names + if (pending.size > 2) " 等" else "", 23, Color(0xffd8e3e8))
+                    Spacer(Modifier.height(10.dp))
+                    Label(if (recent) "所有来源的观看进度将从云端一并删除" else "所有来源的收藏将从云端一并移除", 20, Muted)
+                    Spacer(Modifier.height(24.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Action("返回", Modifier.weight(1f).focusRequester(cancel)) { pending = emptyList() }
+                        Action(action, Modifier.weight(1f)) {
                             if (!accepted.value) {
                                 accepted.value = true
                                 if (recent) sync.removeHistory(pending)

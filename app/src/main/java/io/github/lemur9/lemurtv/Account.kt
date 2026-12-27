@@ -23,7 +23,7 @@ private fun loginAddress(input: String): String {
 }
 
 internal class Account(app: Application) : AndroidViewModel(app) {
-    private val cache = HomeCache(app)
+    val cache = HomeCache(app)
     private val store = SessionStore(app)
     private var api: MoonApi? = null
     var sync: HistorySync? = null
@@ -100,6 +100,8 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         return qr
     }
 
+    private var recoveryPending = false
+
     private suspend fun load() {
         val client = api ?: return
         val started = android.os.SystemClock.elapsedRealtime()
@@ -143,10 +145,21 @@ internal class Account(app: Application) : AndroidViewModel(app) {
             }
         }
         android.util.Log.i("LemurHome","finished=${android.os.SystemClock.elapsedRealtime()-started}ms rows=${fresh.size}")
-        if (first) catalog = Catalog(emptyMap())
+        if (first) catalog = Catalog(emptyMap(), HomeRepository(client).charts().keys.toList())
+        recoveryPending = catalog?.missing?.isNotEmpty() == true
         if (fresh.keys.any { it != "继续观看" }) withContext(Dispatchers.IO) {
             runCatching { cache.save(owner, fresh) }
         }
+    }
+
+    suspend fun checkConnection(report: (String, String) -> Unit) {
+        val client = api ?: return
+        val owner = scope
+        val recovered = checkHomeServices(client, report)
+        if (client !== api || recovered.isEmpty()) return
+        val current = catalog ?: return
+        catalog = current.copy(rows = current.rows + recovered, missing = current.missing - recovered.keys)
+        withContext(Dispatchers.IO) { runCatching { cache.save(owner, recovered) } }
     }
 
     fun searchService() = api?.let { VideoSearch(it) }
@@ -154,6 +167,32 @@ internal class Account(app: Application) : AndroidViewModel(app) {
     fun sessionExpired() {
         signOut()
         error = "会话已失效，请重新登录"
+    }
+
+    fun recoverHome() {
+        if (!recoveryPending || task?.isActive == true) return
+        val client = api ?: return
+        val owner = scope
+        val missing = catalog?.missing.orEmpty()
+        recoveryPending = false
+        runTask {
+            val charts = HomeRepository(client).charts().filterKeys { it in missing }
+            val restored = supervisorScope {
+                charts.map { (name, load) ->
+                    async(Dispatchers.IO) {
+                        try {
+                            withTimeoutOrNull(8000) { name to load() }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Expired) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            if (client !== api || restored.isEmpty()) return@runTask
+            val current = catalog ?: return@runTask
+            catalog = current.copy(rows = current.rows + restored, missing = current.missing - restored.keys)
+            withContext(Dispatchers.IO) { runCatching { cache.save(owner, restored) } }
+        }
     }
 
     fun retry() = runTask { load() }

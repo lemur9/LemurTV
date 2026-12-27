@@ -9,65 +9,147 @@ import org.json.JSONObject
 
 internal data class Segment(val name:String,val start:Long,val end:Long)
 
-internal class SkipRanges(private val prefs:SharedPreferences, private val key:String) {
-    private var enabled by mutableStateOf(prefs.getBoolean("$key:on",true))
-    private var points by mutableStateOf(List(4) { prefs.getLong("$key:$it",0) })
-    private var online by mutableStateOf(emptyList<Segment>())
-    private val used=mutableSetOf<Segment>()
-    private var status by mutableStateOf("在线匹配已关闭")
-    private var confirm by mutableStateOf(false)
-    private fun segments(total:Long):List<Segment> {
-        val manual=listOf(Segment("片头",points[0],points[1]),Segment("片尾",total-points[2],total-points[3]))
-            .filter { it.start>=0 && it.end>it.start && it.end<=total && it.end-it.start<total/2 }
-        val detected=online.map { if (it.end==Long.MAX_VALUE) it.copy(end=total) else it }
-        return (manual+detected.filter { item -> manual.none { item.name==it.name } })
-            .filter { it.start>=0 && it.end>it.start && it.end<=total && it.end-it.start<total/2 }
-            .distinct()
-    }
-    fun menu(p: Playback):List<String> {
-        val total = p.duration
-        val active=segments(total)
-        return listOf("本线路自动跳过    "+if (enabled) "开" else "关",
-            "片头起点    "+clock(points[0]),"片头终点    "+clock(points[1]),
-            "片尾起点    剩余 "+clock(points[2]),"片尾终点    剩余 "+clock(points[3]),
-            if (confirm) "再次确认清除本线路标记" else "清除本线路标记",
-            if (active.isEmpty()) "暂无有效区间" else "本集有效区间   ·   ${active.size}",
-            status)+active.map { "${it.name}    ${clock(it.start)} – ${clock(it.end)}" }
-    }
-    fun change(index:Int, direction:Int, p:Playback) {
-        val reset=confirm
-        confirm=false
-        when (index) {
-            0 -> {
-                enabled=!enabled
-                prefs.edit().putBoolean("$key:on",enabled).apply()
-            }
-            in 1..4 -> {
-                if (p.duration<=0) return
-                val fromEnd = index > 2
-                val marker = points[index-1]
-                val current = p.engine.currentPosition
-                val value = if (direction != 0) marker + direction * 1000L
-                    else if (fromEnd) p.duration-current else current
-                val ms = value.coerceIn(0,p.duration) / 1000 * 1000
-                points=points.toMutableList().apply { set(index-1,ms) }
-                prefs.edit().putLong("$key:${index-1}",ms).apply()
-            }
-            5 -> if (direction==0) {
-                if (!reset) { confirm=true; return }
-                points=List(4) { 0L }
-                prefs.edit().apply { repeat(4) { remove("$key:$it") } }.apply()
-            }
+internal data class Mark(val remaining: Boolean, val a: Long, val b: Long, val origin: String = "", val relative: Boolean = false) {
+    fun resolve(total: Long): Segment {
+        val start = if (remaining) total - a else a
+        val end = if (remaining) total - b else b
+        val name = when {
+            origin.isNotEmpty() -> origin.substringBefore(":")
+            start < total / 6 -> "片头"
+            end > total * 5 / 6 -> "片尾"
+            else -> "自定义"
         }
+        return Segment(name, start, end)
+    }
+}
+
+internal data class RangeRow(val segment: Segment, val mark: Mark?, val origin: String = "", val disabled: Boolean = false, val fallback: Boolean = false)
+
+internal fun Segment.valid(total: Long) = start >= 0 && end <= total && end > start && end - start < total / 2
+private fun Segment.overlaps(other: Segment) = start < other.end && end > other.start
+
+internal class SkipRanges(private val prefs: SharedPreferences, private val key: String) {
+    var enabled by mutableStateOf(prefs.getBoolean("$key:on", true))
+        private set
+    private var disabled by mutableStateOf(prefs.getStringSet("$key:disabled", emptySet()).orEmpty().toSet())
+    private var marks by mutableStateOf(readMarks())
+    private var online by mutableStateOf(emptyList<Segment>())
+    private val used = mutableSetOf<Segment>()
+    var status by mutableStateOf("")
+        private set
+
+    private fun readMarks(): List<Mark> {
+        val raw = prefs.getString("$key:marks", null)
+        if (raw == null) {
+            val old = List(4) { prefs.getLong("$key:$it", 0L) }
+            return listOfNotNull(
+                Mark(false, old[0], old[1]).takeIf { it.b > it.a },
+                Mark(true, old[2], old[3]).takeIf { it.a > it.b }
+            )
+        }
+        return raw.split(';').mapNotNull { row ->
+            val fields = row.split(',')
+            if (fields.size !in 3..5) return@mapNotNull null
+            Mark(fields[0] == "1", fields[1].toLongOrNull() ?: return@mapNotNull null,
+                fields[2].toLongOrNull() ?: return@mapNotNull null, fields.getOrNull(3).orEmpty(), fields.getOrNull(4) == "delta")
+        }
+    }
+
+    fun toggle() {
+        enabled = !enabled
+        prefs.edit().putBoolean("$key:on", enabled).apply()
         used.clear()
     }
+
+    fun replace(old: Mark?, new: Mark?, total: Long, origin: String = "", disable: Boolean = false): Boolean {
+        val id = new?.origin ?: origin
+        val rest = if (id.isNotEmpty()) marks.filterNot { it.origin == id }
+            else if (old == null) marks else marks - old
+        val stored = new?.let { value ->
+            val candidate = value.resolve(total)
+            if (!candidate.valid(total) || rows(total).any {
+                    !it.disabled && (old == null || it.mark != old) && (id.isEmpty() || it.origin != id) &&
+                        it.segment.valid(total) && it.segment.overlaps(candidate) && (id.isNotEmpty() || it.mark != null)
+                }) return false
+            if (id.isEmpty()) value else {
+                val base = originals(total)[id] ?: return false
+                value.copy(a = candidate.start - base.start, b = candidate.end - base.end, relative = true)
+            }
+        }
+        marks = if (stored == null) rest else rest + stored
+        val raw = marks.joinToString(";") {
+            (if (it.remaining) "1" else "0") + ",${it.a},${it.b},${it.origin}" + if (it.relative) ",delta" else ""
+        }
+        if (id.isNotEmpty()) disabled = if (disable) disabled + id else disabled - id
+        prefs.edit().putString("$key:marks", raw).putStringSet("$key:disabled", disabled).apply()
+        used.clear()
+        return true
+    }
+
+    private class Timeline(
+        val total: Long, val manual: List<Mark>, val detected: List<Segment>, val disabled: Set<String>,
+        val rows: List<RangeRow>
+    ) {
+        val active = rows.filterNot { it.disabled }.map { it.segment }.filter { it.valid(total) }
+    }
+    private var cached: Timeline? = null
+    private fun timeline(total: Long): Timeline {
+        val manual = marks
+        val detected = online
+        val muted = disabled
+        cached?.let {
+            if (it.total == total && it.manual === manual && it.detected === detected && it.disabled === muted) return it
+        }
+        return Timeline(total, manual, detected, muted, buildRows(total)).also { cached = it }
+    }
+
+    fun rows(total: Long) = timeline(total).rows
+
+    private fun originals(total: Long): Map<String, Segment> {
+        val counts = mutableMapOf<String, Int>()
+        return online.map { if (it.end == Long.MAX_VALUE) it.copy(end = total) else it }
+            .distinct().sortedBy { it.start }.associateBy {
+                val index = counts.getOrDefault(it.name, 0)
+                counts[it.name] = index + 1
+                "${it.name}:$index"
+            }.filterValues { it.valid(total) }
+    }
+
+    private fun buildRows(total: Long): List<RangeRow> {
+        val manual = marks.filter { it.origin.isEmpty() }.map { RangeRow(it.resolve(total), it) }
+        val bases = originals(total)
+        val detected = mutableListOf<RangeRow>()
+        for ((id, base) in bases) {
+            if (manual.any { it.segment.valid(total) && it.segment.overlaps(base) }) continue
+            val correction = marks.firstOrNull { it.origin == id }
+            if (id in disabled || correction == null) {
+                detected.add(RangeRow(base, null, id, id in disabled))
+                continue
+            }
+            // Old absolute edits have no baseline. Never infer an offset from another episode.
+            val segment = if (correction.relative) {
+                base.copy(start = base.start + correction.a, end = base.end + correction.b)
+            } else correction.resolve(total).takeIf { it.overlaps(base) } ?: base
+            val valid = segment.valid(total) && segment.end - segment.start >= 1000 &&
+                manual.none { it.segment.overlaps(segment) } &&
+                bases.none { (other, raw) -> other != id && other !in disabled && raw.overlaps(segment) } &&
+                detected.none { !it.disabled && it.segment.overlaps(segment) }
+            val active = if (valid) segment else base
+            val mark = if (correction.remaining) Mark(true, total - active.start, total - active.end, id)
+                else Mark(false, active.start, active.end, id)
+            detected.add(RangeRow(active, mark, id, fallback = !valid || (!correction.relative && segment == base)))
+        }
+        return (manual + detected).sortedBy { it.segment.start }
+    }
+
     fun check(p:Playback) {
-        p.outroStart = if (enabled) segments(p.duration).firstOrNull {
-            it.name == "片尾" && it.end == p.duration
-        }?.start ?: 0 else 0
+        val active = if (enabled) timeline(p.duration).active else emptyList()
+        p.outroStart = active.firstOrNull {
+            it.end == p.duration
+        }?.start ?: 0
         if (p.preview.target != null || !enabled || !p.playing || p.loading || p.panel.isNotEmpty() || !p.engine.seekable) return
         val now=p.engine.currentPosition
-        val target=segments(p.duration).firstOrNull { now in it.start until it.end && it !in used } ?: return
+        val target=active.firstOrNull { now in it.start until it.end && it !in used } ?: return
         used.add(target)
         p.position=target.end
         p.engine.seekTo(p.position)
@@ -78,13 +160,13 @@ internal class SkipRanges(private val prefs:SharedPreferences, private val key:S
         if (Services["intro"]!="开启") return
         if (Services["introApi"].isBlank() && Services["segments"].isBlank()) { status="未设置片头片尾服务"; return }
         if (Services["tmdb"].isBlank() || Services["key"].isBlank()) { status="请配置 TMDB 密钥"; return }
-        status="正在匹配在线区间…"
+        status="正在识别…"
         try {
             online=detect(source,number)
             android.util.Log.d("LemurRanges","episode=$number matched=${online.size}")
-            status=if (online.isEmpty()) "未匹配到在线区间" else "在线匹配   ·   ${online.size} 段"
+            status=if (online.isEmpty()) "未识别到区间" else "在线识别 · ${online.size} 段"
         } catch (e:CancellationException) { throw e }
-        catch (e:Exception) { android.util.Log.d("LemurRanges","failed=${e.javaClass.simpleName}"); status="在线匹配失败，可手动标记" }
+        catch (e:Exception) { android.util.Log.d("LemurRanges","failed=${e.javaClass.simpleName}"); status="识别失败" }
     }
 }
 
@@ -102,7 +184,7 @@ private suspend fun detect(source:Source,number:Int):List<Segment> {
         if (start>=0 && (end==Long.MAX_VALUE || end-start in 1000L..900000L)) result.add(Segment(name,start,end))
     }
     if (Services["introApi"].isNotBlank()) try {
-        val first=Services.fetch(Services["introApi"],"v3/media",args+("tmdb_id" to "$id"))
+        val first=Services.fetch(Services["introApi"],"v4/media",args+("tmdb_id" to "$id"))
         for ((type,name) in mapOf("intro" to "片头","recap" to "回顾","credits" to "片尾","preview" to "预告")) {
             val list=first.optJSONArray(type) ?: continue
             repeat(list.length()) { add(name,list.optJSONObject(it)) }
@@ -130,7 +212,7 @@ private suspend fun detect(source:Source,number:Int):List<Segment> {
 internal fun rememberRanges(p:Playback,server:String):SkipRanges {
     val context=androidx.compose.ui.platform.LocalContext.current
     val source=p.source
-    val ranges=remember(server,source.key,p.episode,p.engine) {
+    val ranges=remember(server,source.group,source.key,p.episode,p.engine) {
         SkipRanges(context.getSharedPreferences("segments",0),"$server|${source.group}|${source.key}")
     }
     if (p.engine is Media3Engine) {

@@ -166,7 +166,7 @@ internal fun Detail(
             }
             HeroText(film.copy(rating = info?.rating?.takeIf { it.isNotBlank() }?.let { "TMDB $it" } ?: film.rating,
                 info = info?.facts?.takeIf { it.isNotEmpty() } ?: selected?.film?.info?.ifBlank { film.info } ?: film.info,
-                intro = summary.ifBlank { "暂无简介" }), detail = true)
+                intro = summary), detail = true)
             Spacer(Modifier.height(20.dp))
             Row(Modifier.offset(x = (-7).dp)) {
                 val playLabel = when {
@@ -181,7 +181,7 @@ internal fun Detail(
                     if (failed) reloadSources() else if (count == 0) panel = "播放来源" else play(chosen)
                 }
                 Action(if (saved) "★  已收藏" else "☆  收藏", Modifier.focusProperties { down = sourceButton }, onClick = { toggle(selected) })
-                Action(if (info == null) "全片简介" else "影片资料", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
+                if (info != null || summary.isNotBlank()) Action(if (info == null) "全片简介" else "影片资料", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
             }
             Box(Modifier.height(78.dp).width(976.dp),contentAlignment=Alignment.CenterStart) {
                 info?.people?.takeIf { it.isNotEmpty() }?.let { people ->
@@ -308,7 +308,7 @@ internal fun Detail(
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Label(panel, 32, bold = true)
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                summary.ifBlank { "暂无简介" }.chunked(220).forEach { paragraph ->
+                                summary.chunked(220).forEach { paragraph ->
                                     Text(paragraph, color = Color.White, fontSize = 25.sp, lineHeight = 42.sp,
                                         modifier = Modifier.focusable())
                                 }

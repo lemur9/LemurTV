@@ -13,7 +13,7 @@ import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun DeviceSettings(account: Account,catalog: Catalog) {
+internal fun ColumnScope.DeviceSettings(account: Account) {
     val activity = androidx.activity.compose.LocalActivity.current as MainActivity
     val name = account.scope.substringAfter('|')
     val address = remember { lanAddress() }
@@ -28,16 +28,17 @@ internal fun DeviceSettings(account: Account,catalog: Catalog) {
             Label(name,30,Color.White,true)
             Label(account.address,20,Muted)
         }
-        Label("已登录",21,Mint)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         DeviceInfo("设备型号", android.os.Build.MODEL)
         DeviceInfo("系统版本", "Android " + android.os.Build.VERSION.RELEASE)
         DeviceInfo("局域网 IP", address ?: "未连接")
     }
-    if (catalog.missing.isNotEmpty()) FailureNotice("暂不可用 · ${catalog.missing.joinToString()}")
-    if (account.error.isNotEmpty()) Label(account.error,22)
-    Spacer(Modifier.height(12.dp))
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ConnectionPanel(account)
+        if (account.error.isNotEmpty()) Label(account.error,22)
+    }
     var confirm by remember { mutableStateOf(false) }
     LaunchedEffect(confirm) { if (confirm) { delay(4000); confirm = false } }
     SettingRow(if (confirm) "再次确认退出登录" else "退出本机登录", modifier = Modifier.onFocusChanged {
@@ -57,7 +58,7 @@ private fun RowScope.DeviceInfo(name: String, value: String) {
 }
 
 @Composable
-internal fun UpdateSettings() {
+internal fun ColumnScope.UpdateSettings() {
     val activity = androidx.activity.compose.LocalActivity.current as MainActivity
     val updates = activity.updates
     Row(Modifier.fillMaxWidth().background(Night,RoundedCornerShape(18.dp)).padding(26.dp),
@@ -70,8 +71,9 @@ internal fun UpdateSettings() {
         }
         Label(updates.status,21,Mint,modifier=Modifier.widthIn(max=465.dp))
     }
+    Spacer(Modifier.weight(1f))
     SettingRow(updates.action) { updates.activate(activity) }
-    SettingRow("自动下载新版本", if (updates.automatic) "开启" else "关闭",
+    SettingRow("自动下载新版本", if (updates.automatic) "开启 · 安装前确认" else "关闭",
         Modifier.onPreviewKeyEvent { e ->
             if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) false
             else {
@@ -79,7 +81,6 @@ internal fun UpdateSettings() {
                 true
             }
         }, arrow=false) { updates.toggle() }
-    Label(if (updates.automatic) "打开应用时检查更新，下载后由你确认安装。" else "仅在手动检查时查询新版本。",20,Muted)
 }
 
 internal fun lanAddress() = runCatching {
@@ -88,7 +89,7 @@ internal fun lanAddress() = runCatching {
 }.getOrNull()
 
 @Composable
-internal fun CacheSettings(search: SearchState,report: (String)->Unit) {
+internal fun CacheSettings(search: SearchState, cards: HomeCache,report: (String)->Unit) {
     val loader=loaderKey.current
     val scope=rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -126,6 +127,12 @@ internal fun CacheSettings(search: SearchState,report: (String)->Unit) {
             report("图片缓存已清空")
         }
     }
+    SettingRow("清理首页和分类片单") {
+        scope.launch {
+            withContext(Dispatchers.IO) { cards.clear() }
+            report("片单缓存已清空")
+        }
+    }
     SettingRow("清理影片匹配结果") { Services.artwork.evictAll(); Tmdb.clear(); report("匹配缓存已清空") }
     SettingRow("清理搜索结果") { search.reset(); report("搜索缓存已清空") }
     SettingRow("清理已加载的弹幕") {
@@ -144,7 +151,7 @@ internal fun PhoneSettings(remote: WebRemote) {
     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             Label("手机配置与遥控", 32, bold = true)
-            Label("手机和电视需连接同一个可信局域网", 22, Muted)
+            Label("请连接同一可信局域网", 22, Muted)
             SettingRow(if (remote.link.isEmpty()) "显示二维码" else "关闭连接", arrow = true) {
                 if (remote.link.isNotEmpty()) remote.stop()
                 else if (address != null) remote.start(address)
@@ -152,7 +159,7 @@ internal fun PhoneSettings(remote: WebRemote) {
             if (address == null) Label("未连接局域网", 21, Muted)
             if (remote.message.isNotEmpty()) Label(remote.message, 21, Mint)
             if (remote.link.isNotEmpty()) {
-                Label("离开此页后，仅保留遥控功能", 21, Muted)
+                Label("离开后仅可遥控", 21, Muted)
                 Label("切到后台或 30 分钟后断开", 21, Muted)
             }
         }

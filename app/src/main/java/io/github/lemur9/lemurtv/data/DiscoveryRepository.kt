@@ -3,7 +3,7 @@ package io.github.lemur9.lemurtv.data
 import io.github.lemur9.lemurtv.Film
 import io.github.lemur9.lemurtv.Services
 import io.github.lemur9.lemurtv.picture
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -13,9 +13,40 @@ private fun JSONObject.str(k: String) = optString(k).trim().takeUnless { it=="nu
 private fun JSONObject.entries() = optJSONArray("list") ?: optJSONArray("items")
     ?: optJSONArray("subject_collection_items") ?: optJSONArray("data") ?: throw ApiFailure("片单数据格式异常")
 
+// Owned by one authenticated client. A cancelled producer never cancels other screens.
+internal class ChartRequests {
+    private val pending = java.util.concurrent.ConcurrentHashMap<List<String>, CompletableDeferred<DiscoveryPage>>()
+
+    suspend fun load(key: List<String>, fetch: suspend () -> DiscoveryPage): DiscoveryPage {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val mine = CompletableDeferred<DiscoveryPage>()
+            val existing = pending.putIfAbsent(key, mine)
+            if (existing != null) {
+                try {
+                    return existing.await()
+                } catch (cancel: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    pending.remove(key, existing)
+                    continue
+                }
+            }
+            try {
+                return fetch().also { mine.complete(it) }
+            } catch (error: Throwable) {
+                mine.completeExceptionally(error)
+                throw error
+            } finally {
+                pending.remove(key, mine)
+            }
+        }
+    }
+}
+
 internal class DiscoveryRepository(private val api: MoonApi) {
     private val images = HomeRepository(api)
     private var calendar: Map<Int,List<Film>>? = null
+    private var calendarAt = 0L
     private val direct get() = if (Services["dataRoute"] == "原生接口") Services["direct"] else ""
     private suspend fun station(path: String, args: Map<String,String>): JSONObject {
         val root = Services.station("dataRoute", "douban", api.server)
@@ -26,14 +57,19 @@ internal class DiscoveryRepository(private val api: MoonApi) {
 
     suspend fun chart(kind: String, group: String, type: String, label: String, start: Int, limit: Int): DiscoveryPage {
         val args = mapOf("category" to group,"type" to type,"start" to "$start","limit" to "$limit")
-        val data = if (direct.isEmpty()) station("categories",args + ("kind" to kind))
-            else Services.fetch(direct,"rexxar/api/v2/subject/recent_hot/$kind",args)
-        return parse(data,label)
+        val key = listOf(kind, group, type, label, "$start", "$limit", direct, Services["dataRoute"],
+            Services["douban"], Services["referer"], Services["imageRoute"], Services["image"], Services["cdn"])
+        return api.chartRequests.load(key) {
+            val data = if (direct.isEmpty()) station("categories",args + ("kind" to kind))
+                else Services.fetch(direct,"rexxar/api/v2/subject/recent_hot/$kind",args)
+            parse(data,label)
+        }
     }
 
     suspend fun page(query: Discovery, start: Int): DiscoveryPage {
         if (query.calendar) {
-            val week = calendar ?: week().also { calendar = it }
+            val week = calendar?.takeIf { android.os.SystemClock.elapsedRealtime() - calendarAt < 900_000L }
+                ?: week().also { calendar = it; calendarAt = android.os.SystemClock.elapsedRealtime() }
             return DiscoveryPage(week[weekdays.indexOf(query.quick)+1].orEmpty(),0)
         }
         if (!query.advanced) return chart(query.kind,query.group,query.type,query.channel,start,WINDOW)

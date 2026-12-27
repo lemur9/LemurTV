@@ -109,7 +109,7 @@ internal fun Home(
     val film = featured[feature.coerceIn(featured.indices)]
     var last by rememberSaveable { mutableStateOf("landing") }
     val initial = remember { FocusRequester() }
-    val banner = if (catalog.missing.isEmpty()) "" else "部分栏目暂不可用"
+    val banner = if (catalog.missing.none { catalog.rows[it].isNullOrEmpty() }) "" else "部分栏目暂不可用"
     val resume = remember { FocusRequester() }
     val landing = remember { FocusRequester() }
     val returning = remember { FocusRequester() }

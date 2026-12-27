@@ -78,7 +78,7 @@ private fun imageModel(url: String): Any? {
 
 @Composable
 internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
-                    backdrop: String? = null, detail: Boolean = false) {
+                    backdrop: String? = null, detail: Boolean = false, loadingLogo: Boolean = true) {
     val loader = checkNotNull(loaderKey.current)
     val model = imageModel(url)
     val context = LocalContext.current
@@ -126,7 +126,7 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
             .background(Color(0xff142731)).border(1.dp, Color.White.copy(.16f), shape)
         else Modifier.matchParentSize()
         Box(art, contentAlignment = Alignment.Center) {
-            if (!loaded) {
+            if (!loaded && (loadingLogo || state is AsyncImagePainter.State.Error)) {
                 Image(painterResource(R.drawable.lemur), null, Modifier.size(if (wide) 82.dp else 52.dp)
                     .alpha(if (state is AsyncImagePainter.State.Error) .52f else .19f))
             }

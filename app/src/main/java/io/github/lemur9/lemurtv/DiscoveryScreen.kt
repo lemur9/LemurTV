@@ -10,21 +10,68 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import io.github.lemur9.lemurtv.data.*
 import java.time.LocalDate
 
+private val coverHeight = 243.dp
+private val coverShape = RoundedCornerShape(14.dp)
+private val titleWidths = listOf(.68f, .82f, .51f, .74f, .58f, .85f, .62f)
+
 @Composable
-internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Boolean = false) {
+private fun LoadingLine(visible: Boolean) {
+    Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
+        AnimatedVisibility(visible, enter = fadeIn(tween(160)), exit = fadeOut(tween(180))) {
+            val progress = rememberInfiniteTransition(label = "loadingLine").animateFloat(
+                initialValue = -.25f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(1550, easing = LinearEasing)),
+                label = "linePosition"
+            )
+            Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))) {
+                Spacer(Modifier.fillMaxWidth(.25f).fillMaxHeight()
+                    .graphicsLayer { translationX = size.width * 4f * progress.value }
+                    .background(Brush.horizontalGradient(listOf(
+                        Mint.copy(alpha = 0f), Mint.copy(alpha = .86f), Mint.copy(alpha = 0f)
+                    ))))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverPlaceholder(index: Int, modifier: Modifier) {
+    val row = index / COLUMNS
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().height(coverHeight).clip(coverShape).drawWithCache {
+            val base = Brush.linearGradient(listOf(Color(0xff19323a), Color(0xff101c27)))
+            onDrawBehind {
+                drawRect(base)
+            }
+        })
+        Box(Modifier.height(37.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+            Spacer(Modifier.fillMaxWidth(titleWidths[(index + row * 2) % COLUMNS]).height(13.dp)
+                .background(Color(0xff1a2a34), RoundedCornerShape(5.dp)))
+        }
+    }
+}
+
+@Composable
+internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Boolean = false, discovery: Boolean = false) {
     val zoom = animateFloatAsState(if (active) 1.035f else 1f, tween(135), label = "coverFocus")
     Column(modifier.graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }) {
-        val shape = RoundedCornerShape(14.dp)
-        Box(Modifier.fillMaxWidth().height(243.dp).clip(shape)
+        val shape = coverShape
+        Box(Modifier.fillMaxWidth().height(coverHeight).clip(shape)
             .border(3.dp,if (active) Mint else Color.Transparent,shape)) {
-            Artwork(film,Modifier.fillMaxSize())
+            if (discovery && film.poster != null) {
+                Poster(film.poster, Modifier.fillMaxSize(), loadingLogo = false)
+            } else Artwork(film, Modifier.fillMaxSize())
             if (!search && film.resultHint.isNotBlank()) {
                 Label(film.resultHint,19,Night,true,Modifier.align(Alignment.BottomStart)
                     .padding(10.dp).background(Mint,RoundedCornerShape(8.dp)).padding(9.dp,3.dp))
@@ -149,11 +196,10 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                     Label(it.name,21,Color.White,true,Modifier.widthIn(max=if (q.channel=="电影") 370.dp else 550.dp))
                 }
                 val status = when {
-                    state.busy -> "加载中…"
                     state.error.isNotEmpty() -> ""
                     state.films.isEmpty() -> ""
                     state.row == 2 -> "${state.index+1} / ${state.films.size}"
-                    else -> "${state.films.size} 部"
+                    else -> ""
                 }
                 if (state.error.isNotEmpty() && state.films.isNotEmpty()) {
                     Chip("重试加载更多", focused && state.row == 3, false)
@@ -166,14 +212,23 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                         if (q.advanced) fields.getOrNull(i) in q.filters.keys else q.quickOptions[i]==q.quick)
                 }
             }
-            Spacer(Modifier.height(26.dp))
-            if (state.films.isEmpty()) {
+            val loading = state.error.isEmpty() && !state.end && (state.busy || state.films.isEmpty())
+            val showPlaceholders = loading && state.films.size < (state.top + 2) * COLUMNS
+            LoadingLine(loading)
+            // One clock for both rows. Focus changes do not restart the entrance.
+            val entrance = remember(q, showPlaceholders) { Animatable(0f) }
+            LaunchedEffect(entrance) {
+                if (showPlaceholders) {
+                    val total = (COLUMNS - 1) * 50 + 260
+                    entrance.animateTo(total.toFloat(), tween(total, easing = LinearEasing))
+                }
+            }
+            if (state.films.isEmpty() && !loading) {
                 if (state.error.isNotEmpty()) {
-                    LoadFailure(if (q.calendar) "放送日程暂不可用" else "暂时无法加载片单") {
+                    LoadFailure(if (state.error == "片单加载超时") state.error else if (q.calendar) "放送日程暂不可用" else "暂时无法加载片单") {
                         Chip("重新加载", focused && state.row == 3, false)
                     }
                 } else EmptyState(when {
-                    state.busy -> if (q.calendar) "正在获取本周放送…" else "正在加载片单…"
                     q.calendar -> "当天暂无放送"
                     q.quick=="为你推荐" -> "近期观看中暂无可匹配的同类作品"
                     else -> "暂无匹配影片"
@@ -184,9 +239,16 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                     repeat(COLUMNS) { column ->
                         val index = line*COLUMNS+column
                         val film = state.films.getOrNull(index)
-                        if (film == null) Spacer(Modifier.weight(1f))
+                        if (film == null && showPlaceholders) {
+                            CoverPlaceholder(index - state.top * COLUMNS, Modifier.weight(1f).graphicsLayer {
+                                val fraction = ((entrance.value - column * 50) / 260f).coerceIn(0f, 1f)
+                                val reveal = LinearOutSlowInEasing.transform(fraction)
+                                alpha = reveal
+                                translationY = 6.dp.toPx() * (1f - reveal)
+                            })
+                        } else if (film == null) Spacer(Modifier.weight(1f))
                         else key(film.id) {
-                            Cover(film,focused && state.row==2 && state.index==index,Modifier.weight(1f))
+                            Cover(film,focused && state.row==2 && state.index==index,Modifier.weight(1f), discovery = true)
                         }
                     }
                 }

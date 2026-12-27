@@ -197,7 +197,7 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                         ChipButton("清空历史") { input.requestFocus(); state.clearHistory() }
                     }
                 }
-                Box(Modifier.height(50.dp),contentAlignment = androidx.compose.ui.Alignment.CenterStart) { ShelfTitle("热门推荐", 27) }
+                if (recommendations.isNotEmpty()) Box(Modifier.height(50.dp),contentAlignment = androidx.compose.ui.Alignment.CenterStart) { ShelfTitle("热门推荐", 27) }
                 recommendations.take(if (recent.isEmpty()) 14 else 7).chunked(7).forEachIndexed { line, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
                         row.forEachIndexed { col, item ->
@@ -217,7 +217,6 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
                         }
                     }
                 }
-                if (recommendations.isEmpty()) EmptyState("暂无推荐")
             } else if (!active) {
                 ShelfTitle("搜索结果", 27)
             } else {

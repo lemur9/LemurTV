@@ -86,8 +86,20 @@ private fun Browse(account: Account, catalog: Catalog) {
     }
     val discovery = remember(page, search.service) {
         if (page in io.github.lemur9.lemurtv.data.channels) search.service.let {
-            DiscoveryState(page, it.api, { sync.history.films }, account::sessionExpired)
+            DiscoveryState(page, it.api, account.cache, account.scope, { sync.history.films }, account::sessionExpired)
         } else null
+    }
+    val lastRead = sync.history.lastRead
+    var lastSuccess by remember(sync) { mutableLongStateOf(lastRead) }
+    LaunchedEffect(lastRead) {
+        if (lastSuccess == lastRead) return@LaunchedEffect
+        lastSuccess = lastRead
+        if (film == null) {
+            discovery?.recover()
+            if (page == "首页" && catalog.missing.isNotEmpty()) {
+                account.recoverHome()
+            }
+        }
     }
     val target = film
     if (target != null) {
@@ -114,7 +126,7 @@ private fun Browse(account: Account, catalog: Catalog) {
                 back()
                 if (tab != "首页") { returnTab = null; page = tab }
             }
-            "设置" -> SettingsCenter(account, catalog, search, ::back) { page = it }
+            "设置" -> SettingsCenter(account, search, ::back) { page = it }
             else -> if (discovery != null) DiscoveryScreen(discovery, { page = it }, { film = it })
             else Library(catalog, page, { film = it })
         }
