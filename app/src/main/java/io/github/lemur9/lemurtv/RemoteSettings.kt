@@ -18,6 +18,7 @@ internal object RemoteSettings {
             if (keys.isEmpty()) continue
             val items = JSONArray()
             for (key in keys) {
+                if (Services.usesOfficialAddress(key)) continue
                 val list = choices[key]
                 val saved = Services[key]
                 val secret = key in secrets

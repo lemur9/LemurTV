@@ -15,7 +15,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun ColumnScope.DeviceSettings(account: Account) {
     val activity = androidx.activity.compose.LocalActivity.current as MainActivity
-    val name = account.scope.substringAfter('|')
+    val name = account.displayName
     val address = remember { lanAddress() }
     Row(Modifier.fillMaxWidth().background(Mint.copy(.07f),RoundedCornerShape(18.dp)).padding(24.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

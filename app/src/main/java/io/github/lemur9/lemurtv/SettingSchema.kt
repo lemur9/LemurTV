@@ -16,6 +16,7 @@ internal fun validateInput(key: String, value: String): String? {
 }
 
 internal const val FOLLOW_SITE = "跟随登录站点"
+internal const val CUSTOM_TMDB = "自定义服务"
 internal const val CUSTOM_SITE = "自定义兼容站点"
 
 internal val sections = linkedMapOf(
@@ -24,8 +25,8 @@ internal val sections = linkedMapOf(
     "视频缓冲" to listOf("buffer","ahead","behind"),
     "片头与片尾" to listOf("intro","introApi","segments","season"),
     "弹幕" to listOf("danMode","danSite","dan","token"),
-    "片单与海报" to listOf("dataRoute","douban","direct","imageRoute","image","cdn","referer"),
-    "影片资料" to listOf("tmdb","key","tmdbImage"),
+    "片单与海报" to listOf("dataRoute","douban","direct","imageRoute","image","cdn"),
+    "影片资料" to listOf("tmdbMode","tmdb","key","tmdbImage"),
     "动漫与放送" to listOf("scheduleMode","schedule","bgm","bgmRoute","bgmImage","bgmCdn"),
     "清理缓存" to emptyList(),
     "账户与设备" to emptyList(),
@@ -34,8 +35,7 @@ internal val sections = linkedMapOf(
 internal val labels = mapOf(
     "dataRoute" to "豆瓣片单来源", "douban" to "片单服务地址", "direct" to "豆瓣接口地址",
     "imageRoute" to "海报加载方式", "image" to "海报地址", "cdn" to "备用海报地址",
-    "referer" to "图片来源页 · 部分服务要求填写来源页地址（Referer）",
-    "tmdb" to "TMDB 服务地址 · 包含接口版本路径", "key" to "TMDB 密钥 · API Key 或读取令牌",
+    "tmdbMode" to "TMDB 来源", "tmdb" to "TMDB 服务地址 · 包含接口版本路径", "key" to "TMDB 密钥 · API Key 或读取令牌",
     "tmdbImage" to "背景图地址 · 包含图片尺寸路径",
     "scheduleMode" to "每日放送来源", "schedule" to "放送站点地址", "bgm" to "Bangumi 服务地址", "bgmRoute" to "动漫海报",
     "bgmImage" to "动漫图片地址", "bgmCdn" to "备用图片地址", "decoder" to "视频解码方式",
@@ -53,14 +53,16 @@ internal val choices = mapOf(
     "bgmRoute" to listOf("关闭","直连","站点代理","自定义","指定 CDN"),
     "danMode" to listOf(FOLLOW_SITE,CUSTOM_SITE,"独立接口"),
     "scheduleMode" to listOf(FOLLOW_SITE,CUSTOM_SITE,"Bangumi 直连"),
-    "decoder" to listOf("系统","硬解","软解"), "buffer" to listOf("中","高","超高","自定义","低","智能"),
-    "accelerate" to listOf("开启","关闭"), "prefetch" to listOf("开启","关闭"), "adFilter" to listOf("开启","关闭"), "intro" to listOf("关闭","开启")
+    "decoder" to listOf("系统","硬解","软解"), "buffer" to listOf("智能","中","高","超高","自定义","低"),
+    "accelerate" to listOf("开启","关闭"), "prefetch" to listOf("开启","关闭"), "adFilter" to listOf("开启","关闭"), "intro" to listOf("开启","关闭"),
+    "tmdbMode" to listOf("关闭",FOLLOW_SITE,CUSTOM_TMDB)
 )
 internal val defaults = mapOf("ahead" to "50", "behind" to "30", "seekSeconds" to "10", "season" to "1")
 internal val ranges = mapOf("season" to 1..99, "ahead" to 5..180, "behind" to 0..120, "seekSeconds" to 1..300)
 internal val urls = labels.keys - choices.keys - ranges.keys - setOf("key","token")
 internal fun condition(k: String): Pair<String,List<String>>? = when (k) {
     "ahead","behind" -> "buffer" to listOf("自定义")
+    "tmdb","key","tmdbImage" -> "tmdbMode" to listOf(CUSTOM_TMDB)
     "direct" -> "dataRoute" to listOf("原生接口")
     "douban" -> "dataRoute" to listOf(CUSTOM_SITE)
     "danSite" -> "danMode" to listOf(CUSTOM_SITE)
@@ -75,7 +77,10 @@ internal fun condition(k: String): Pair<String,List<String>>? = when (k) {
     else -> null
 }
 internal fun visible(k: String, options: Map<String,String>) =
-    condition(k)?.let { (key,values) -> options[key] in values } ?: true
+    when {
+        Services.usesOfficialAddress(k) -> false
+        else -> condition(k)?.let { (key,values) -> options[key] in values } ?: true
+    }
 
 internal fun display(k: String, value: String, seconds: Int): String = when (value) {
     "开启","关闭" -> if (k == "accelerate") {

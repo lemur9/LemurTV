@@ -37,7 +37,7 @@ internal fun Profile(
     val selected = remember(checks, items) { items.filter { it.id in checks } }
     val progress = remember(history) { history.associateBy { it.libraryKey() } }
     val card = remember { FocusRequester() }
-    val user = account.scope.substringAfter('|')
+    val user = account.displayName
     val status = listOfNotNull(sync.favorites.status, sync.history.status)
     val state = when {
         "同步失败" in status -> "同步失败"

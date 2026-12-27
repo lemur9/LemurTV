@@ -17,7 +17,23 @@ internal object Services {
         vault = SessionStore(context,"service-settings")
         config = vault.read()?.let { JSONObject(it.cookie) } ?: JSONObject()
     }
-    operator fun get(key: String) = config.optString(key, "")
+    private val official = mapOf("direct" to "https://m.douban.com", "bgm" to "https://api.bgm.tv")
+    fun usesOfficialAddress(key: String) = key in official && config.optString(key).isBlank()
+
+    operator fun get(key: String): String {
+        val saved = config
+        val value = saved.optString(key, "")
+        if (value.isNotBlank()) return value
+        return when (key) {
+            "buffer" -> "智能"
+            "intro" -> "开启"
+            "introApi" -> if (saved.has(key)) "" else "https://api.theintrodb.org"
+            "segments" -> if (saved.has(key)) "" else "https://api.introdb.app"
+            "tmdbMode" -> if (saved.optString("tmdb").isNotBlank() || saved.optString("key").isNotBlank()
+                || saved.optString("tmdbImage").isNotBlank()) CUSTOM_TMDB else "关闭"
+            else -> official[key].orEmpty()
+        }
+    }
     // Convert legacy modes once. Keep every saved URL and credential in its original slot.
     @Synchronized fun migrateRoutes(server: String) {
         if (config.has("scheduleMode")) {
@@ -34,7 +50,7 @@ internal object Services {
             if (get("dan").isNotBlank()) values["danSite"] = get("dan")
         } else if (get("dan").isBlank()) values["danMode"] = FOLLOW_SITE
         else if (get("danMode").isBlank()) values["danMode"] = "独立接口"
-        values["scheduleMode"] = if (get("schedule").isBlank() && get("bgm").isNotBlank())
+        values["scheduleMode"] = if (get("schedule").isBlank() && config.optString("bgm").isNotBlank())
             "Bangumi 直连" else route("schedule")
         update(values)
     }
@@ -55,8 +71,8 @@ internal object Services {
         values.forEach { (key,value) -> data.put(key,value) }
         vault.save(Session("services",data.toString(),""))
         config = data
-        if (values.keys.any { it in setOf("tmdb","key","tmdbImage") }) Tmdb.clear()
-        if (values.keys.any { it in setOf("tmdb","tmdbImage","key","bgm","bgmRoute","bgmImage","bgmCdn") }) artwork.evictAll()
+        if (values.keys.any { it in setOf("tmdbMode","tmdb","key","tmdbImage") }) Tmdb.clear()
+        if (values.keys.any { it in setOf("tmdbMode","tmdb","tmdbImage","key","bgm","bgmRoute","bgmImage","bgmCdn") }) artwork.evictAll()
         if (values.keys.any { it in setOf("dan","danSite","danMode","token") }) io.github.lemur9.lemurtv.player.commentCache.evictAll()
     }
     suspend fun fetch(root: String, path: String, args: Map<String,String>, token: String = "") =
@@ -66,7 +82,10 @@ internal object Services {
             require(url.isHttps && url.username.isBlank() && url.password.isBlank())
             val request = Request.Builder().url(url).apply {
                 header("User-Agent","LemurTV/0.1 AndroidTV")
-                if (path.startsWith("rexxar/") && get("referer").isNotBlank()) header("Referer",get("referer") + "/")
+                if (path.startsWith("rexxar/")) {
+                    header("Referer", "https://m.douban.com/")
+                }
+                if (url.host == "api.bgm.tv") header("User-Agent", "lemur9/LemurTV/1.0 (Android TV)")
                 if (token.isNotEmpty()) header("Authorization","Bearer $token")
             }.build()
             suspendCancellableCoroutine<JSONObject> { result ->

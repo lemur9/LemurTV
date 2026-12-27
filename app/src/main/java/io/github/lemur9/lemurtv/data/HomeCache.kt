@@ -26,7 +26,7 @@ private fun decode(list: JSONArray) = List(list.length()) { i ->
 internal class HomeCache(context: Context) {
     private val store = SessionStore(context, "home-cards")
     private fun identity(scope: String) = JSONArray(listOf(scope, Services["dataRoute"], Services["douban"],
-        Services["imageRoute"], Services["image"], Services["direct"], Services["cdn"], Services["referer"])).toString()
+        Services["imageRoute"], Services["image"], Services["direct"], Services["cdn"])).toString()
 
     private fun validRows(owner: String): JSONObject {
         val saved = store.read()?.takeIf { it.account == owner } ?: return JSONObject()
@@ -68,7 +68,7 @@ internal class HomeCache(context: Context) {
         val key = JSONArray(listOf(identity(scope), query.channel, query.section, query.quick,
             query.filters.toSortedMap(), offset, WINDOW, Services["scheduleMode"], Services["schedule"],
             Services["bgm"], Services["bgmRoute"], Services["bgmImage"], Services["bgmCdn"],
-            Services["tmdb"], Services["tmdbImage"], if (query.calendar) java.time.LocalDate.now().toString() else "")).toString()
+            Services["tmdbMode"], Services["tmdb"], Services["tmdbImage"], if (query.calendar) "calendar-v2:${java.time.LocalDate.now()}" else "")).toString()
         val slot = pages[(key.hashCode() xor (key.hashCode() ushr 16)) and 31]
         val cached = runCatching {
             val data = JSONObject(slot.read()?.takeIf { it.account == key }?.cookie ?: return@runCatching null)

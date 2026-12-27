@@ -39,6 +39,8 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         private set
     var address by mutableStateOf(store.server)
     val connected get() = api != null
+    var displayName by mutableStateOf("")
+        private set
     var scope by mutableStateOf("")
         private set
 
@@ -107,6 +109,11 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         val started = android.os.SystemClock.elapsedRealtime()
         val session = withContext(Dispatchers.IO) { store.read() } ?: throw Expired()
         withContext(Dispatchers.IO) { Services.migrateRoutes(client.server) }
+        Tmdb.bind(client)
+        displayName = cookieUsername(session.cookie).ifBlank {
+            session.account.takeUnless { runCatching { java.util.UUID.fromString(it) }.isSuccess }
+                ?.takeIf { it.isNotBlank() } ?: "已登录"
+        }
         scope = "${client.server}|${session.account}"
         val owner = scope
         if (sync == null) {
@@ -208,6 +215,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         io.github.lemur9.lemurtv.player.commentCache.evictAll()
         io.github.lemur9.lemurtv.player.VodManifest.clear()
         Services.artwork.evictAll()
+        Tmdb.bind(null)
         api = null
         catalog = null
         error = ""

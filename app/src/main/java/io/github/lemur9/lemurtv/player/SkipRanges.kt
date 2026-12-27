@@ -161,7 +161,7 @@ internal class SkipRanges(private val prefs: SharedPreferences, private val key:
     suspend fun lookup(source:Source,number:Int) {
         if (Services["intro"]!="开启") return
         if (Services["introApi"].isBlank() && Services["segments"].isBlank()) { status="未设置片头片尾服务"; return }
-        if (Services["tmdb"].isBlank() || Services["key"].isBlank()) { status="请配置 TMDB 密钥"; return }
+        if (!Tmdb.ready) { status="在线识别需要启用并配置 TMDB"; return }
         status="正在识别…"
         try {
             online=detect(source,number)
@@ -195,10 +195,7 @@ private suspend fun detect(source:Source,number:Int):List<Segment> {
     if (result.any { it.name=="片头" } && result.any { it.name=="片尾" }) return result
     if (Services["segments"].isBlank()) return result
     try {
-        val key=Services["key"]
-        val imdb=Services.fetch(Services["tmdb"],
-            "tv/$id/external_ids", if (key.length<60) mapOf("api_key" to key) else emptyMap(),
-            if (key.length>=60) key else "").optString("imdb_id")
+        val imdb = Tmdb.imdbId(id)
         if (!imdb.matches(Regex("tt[0-9]+"))) return result
         val other=Services.fetch(Services["segments"],"segments",args+("imdb_id" to imdb))
         for ((type,name) in mapOf("intro" to "片头","recap" to "回顾","outro" to "片尾")) {

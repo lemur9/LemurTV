@@ -26,7 +26,7 @@ private fun homeSettings(): List<String> {
         "自定义" -> Services["image"]
         "指定 CDN","封面替换" -> Services["cdn"]
         else -> ""
-    },Services["referer"])
+    })
 }
 
 @Composable
@@ -119,7 +119,6 @@ internal fun SettingsCenter(account: Account, search: SearchState, back: () -> U
                         val note = when (page) {
                             "片头与片尾" -> if (options["intro"] == "开启") "需配置 TMDB，识别服务会收到影片编号" else ""
                             "清理缓存" -> "保留观看历史和收藏"
-                            "影片资料" -> "留空则不启用"
                             else -> ""
                         }
                         if (note.isNotEmpty() && message.isEmpty()) Label(note,19,Muted,modifier=Modifier.padding(start=24.dp))
@@ -150,7 +149,12 @@ internal fun SettingsCenter(account: Account, search: SearchState, back: () -> U
                                     }
                                 },arrow=false) { change(1) }
                             } else SettingInput(name,fields.getValue(k),k in setOf("key","token","proxy"),defaults[k] ?: "未设置", numeric = k in ranges,
-                                validate = { validateInput(k,it.trim()) }) { raw ->
+                                validate = { input ->
+                                    val address = input.trim().trimEnd('/')
+                                    if (k == "tmdb" && address != Services["tmdb"] && Services["key"].isNotBlank())
+                                        "更换服务地址前，请先清除原密钥"
+                                    else validateInput(k,input.trim())
+                                }) { raw ->
                                 val value = if (k in urls && k!="proxy") raw.trim().trimEnd('/') else raw.trim()
                                 if (value != fields.getValue(k).text.toString()) update(k,value)
                             }

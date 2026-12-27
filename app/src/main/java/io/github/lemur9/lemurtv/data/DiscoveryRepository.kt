@@ -58,7 +58,7 @@ internal class DiscoveryRepository(private val api: MoonApi) {
     suspend fun chart(kind: String, group: String, type: String, label: String, start: Int, limit: Int): DiscoveryPage {
         val args = mapOf("category" to group,"type" to type,"start" to "$start","limit" to "$limit")
         val key = listOf(kind, group, type, label, "$start", "$limit", direct, Services["dataRoute"],
-            Services["douban"], Services["referer"], Services["imageRoute"], Services["image"], Services["cdn"])
+            Services["douban"], Services["imageRoute"], Services["image"], Services["cdn"])
         return api.chartRequests.load(key) {
             val data = if (direct.isEmpty()) station("categories",args + ("kind" to kind))
                 else Services.fetch(direct,"rexxar/api/v2/subject/recent_hot/$kind",args)
@@ -118,7 +118,16 @@ internal class DiscoveryRepository(private val api: MoonApi) {
             else Services.fetch(schedule, "api/$path", emptyMap())
         val sources = buildList<suspend () -> JSONObject> {
             if (schedule.isNotBlank()) add { scheduleAt("bangumi/schedule") }
-            if (root.isNotBlank()) add { Services.fetch(root,"calendar",emptyMap()) }
+            if (root.isNotBlank() && Services.usesOfficialAddress("bgm")) {
+                add {
+                    withTimeoutOrNull(3200) { Services.fetch(root, "calendar", emptyMap()) }
+                        ?: throw ApiFailure("Bangumi 直连超时")
+                }
+                add {
+                    android.util.Log.i("LemurBrowse", "calendar fallback to login site")
+                    api.get("bangumi/calendar")
+                }
+            } else if (root.isNotBlank()) add { Services.fetch(root, "calendar", emptyMap()) }
             if (schedule.isNotBlank()) add { scheduleAt("bangumi/calendar") }
         }
         for (fetch in sources) {
@@ -138,6 +147,8 @@ internal class DiscoveryRepository(private val api: MoonApi) {
                             val slot = slots.optJSONObject(j) ?: continue
                             addAll(programmes(slot.optJSONArray("items"),slot.str("time")))
                         }
+                        // Keep scheduled entries first when the same show occurs in both lists.
+                        addAll(programmes(day.optJSONArray("unknown"), "待定"))
                     }
                     result[number] = shows.distinctBy { it.id }
                 }

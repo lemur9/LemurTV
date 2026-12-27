@@ -29,7 +29,7 @@ catch (e:Exception) {
 @Composable
 private fun GuideImage(url:String?, modifier:Modifier) {
     Box(modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xff15262e)),contentAlignment=Alignment.Center) {
-        if (url != null) AsyncImage(model=url,contentDescription=null, imageLoader=checkNotNull(loaderKey.current),
+        if (url != null) AsyncImage(model=imageModel(url),contentDescription=null, imageLoader=checkNotNull(loaderKey.current),
             modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
     }
 }

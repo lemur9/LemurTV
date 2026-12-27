@@ -16,6 +16,19 @@ import kotlin.coroutines.resumeWithException
 internal class ApiFailure(val reason: String, val status: Int = 0) : IOException(reason)
 internal class Expired : IOException()
 internal class Reply(val json: JSONObject, val cookie: String?)
+// QR sessions may wrap an already percent-encoded auth cookie once more.
+internal fun cookieUsername(cookie: String): String {
+    var value = cookie
+    repeat(3) {
+        val json = runCatching { JSONObject(value) }.getOrNull()
+        if (json != null) return (json.opt("username") as? String)?.trim().orEmpty()
+        if ('%' !in value) return ""
+        value = runCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }
+            .getOrNull() ?: return ""
+    }
+    return ""
+}
+
 internal class MoonApi(address: String, private val store: SessionStore, restored: Session? = null) {
     private val root = address.trim().trimEnd('/').toHttpUrlOrNull()?.takeIf {
         it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
@@ -23,6 +36,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
     val server = root.toString().trimEnd('/')
     val cacheIdentity = Any()
     val chartRequests = ChartRequests()
+    val tmdb = SiteTmdb(this)
     private val refresh = Mutex()
     @Volatile private var session = restored
     private val client = OkHttpClient.Builder()
@@ -40,7 +54,9 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
     // Only the site's own image endpoint sees its cookie. Never follow a redirect or
     // pass the authenticated request to Coil, even when a poster URL came from the site.
     suspend fun siteCover(image: HttpUrl): ByteArray? {
-        val allowed = (image.host == "lain.bgm.tv" && image.encodedPath.startsWith("/pic/cover/")) ||
+        val allowed = (image.host == "image.tmdb.org" &&
+            image.encodedPath.matches(Regex("/t/p/(w185|w500|w1280)/[a-zA-Z0-9_-]+[.](jpg|png|webp)"))) ||
+            (image.host == "lain.bgm.tv" && image.encodedPath.startsWith("/pic/cover/")) ||
             (image.host.endsWith(".doubanio.com") && image.encodedPath.startsWith("/view/"))
         if (!allowed || !image.isHttps || image.port != 443 ||
             image.username.isNotEmpty() || image.password.isNotEmpty() || image.query != null ||
@@ -137,8 +153,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
     private suspend fun accept(reply: Reply, fallback: String) {
         val auth = reply.cookie ?: throw ApiFailure("服务未返回 auth 会话，请确认站点已开启认证")
         val user = reply.json.optJSONObject("auth")?.optString("username").orEmpty().ifBlank {
-            runCatching { JSONObject(java.net.URLDecoder.decode(auth, "UTF-8")).optString("username") }
-                .getOrNull().orEmpty().ifBlank { fallback.ifBlank { java.util.UUID.randomUUID().toString() } }
+            cookieUsername(auth).ifBlank { fallback.ifBlank { java.util.UUID.randomUUID().toString() } }
         }
         val next = Session(server, auth, user)
         withContext(Dispatchers.IO) { store.save(next) }

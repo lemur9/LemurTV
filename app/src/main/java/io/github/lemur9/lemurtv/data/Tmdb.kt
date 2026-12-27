@@ -35,30 +35,70 @@ internal object Tmdb {
     private data class Entry(val time: Long, val data: JSONObject)
     private val cache = LruCache<String,Entry>(36)
     private val gates = Array(12) { kotlinx.coroutines.sync.Mutex() }
-    val ready get() = Services["tmdb"].isNotBlank() && Services["key"].isNotBlank()
-    val artworkReady get() = ready && Services["tmdbImage"].isNotBlank()
+    @Volatile private var site: MoonApi? = null
+    val customReady get() = Services["tmdbMode"] == CUSTOM_TMDB &&
+        Services["tmdb"].isNotBlank() && Services["key"].isNotBlank()
+    private val following get() = Services["tmdbMode"] == FOLLOW_SITE && site != null
+    val chartsReady get() = customReady || (following && site?.tmdb?.extended == true)
+    val ready get() = following || customReady
+    val artworkReady get() = following || (customReady && Services["tmdbImage"].isNotBlank())
+
+    fun bind(client: MoonApi?) = synchronized(Services) {
+        if (client !== site) {
+            site = client
+            clear()
+        }
+    }
     fun clear() = cache.evictAll()
 
-    private suspend fun request(path:String, params:Map<String,String> = emptyMap()):JSONObject {
-        val (root,key) = synchronized(Services) { Services["tmdb"] to Services["key"] }
-        if (root.isBlank() || key.isBlank()) throw ApiFailure("请先配置 TMDB")
-        val id = "$root/$path?${params.toSortedMap()}"
+    internal suspend fun imdbId(id: Long): String {
+        if (!customReady && (!following || site?.tmdb?.detect() != true)) return ""
+        return request("tv/$id/external_ids").text("imdb_id")
+    }
+
+    private suspend fun request(path: String, params: Map<String,String> = emptyMap()): JSONObject {
+        val (client, root, key) = synchronized(Services) {
+            when {
+                following -> Triple(site, "", "")
+                customReady -> Triple(null, Services["tmdb"], Services["key"])
+                else -> throw ApiFailure("请先配置 TMDB")
+            }
+        }
+        fun active() = if (client != null) following && client === site
+            else customReady && root == Services["tmdb"] && key == Services["key"]
+        val source = if (client == null) root else "site:${client.server}"
+        val id = "$source/$path?${params.toSortedMap()}"
         val gate = gates[(id.hashCode() and Int.MAX_VALUE) % gates.size]
         gate.lock()
         try {
+            if (!active()) throw ApiFailure("影片资料来源已切换")
             val now = android.os.SystemClock.elapsedRealtime()
             cache.get(id)?.takeIf { now - it.time < 1800000 }?.let { return it.data }
-            val args = params + ("language" to "zh-CN") +
-                if (key.length < 60) mapOf("api_key" to key) else emptyMap()
-            val data = Services.fetch(root,path,args,if (key.length >= 60) key else "")
+            val data = if (client != null) client.tmdb.request(path, params) else {
+                val args = params + ("language" to "zh-CN") +
+                    if (key.length < 60) mapOf("api_key" to key) else emptyMap()
+                Services.fetch(root,path,args,if (key.length >= 60) key else "")
+            }
             synchronized(Services) {
-                if (root == Services["tmdb"] && key == Services["key"]) cache.put(id,Entry(now,data))
+                if (!active()) throw ApiFailure("影片资料来源已切换")
+                cache.put(id,Entry(now,data))
+                val ids = data.optJSONObject("external_ids")
+                if (path.startsWith("tv/") && ids?.optString("imdb_id")?.matches(Regex("tt[0-9]+")) == true) {
+                    cache.put("$source/$path/external_ids?{}", Entry(now, ids))
+                }
             }
             return data
         } finally { gate.unlock() }
     }
 
     private fun image(path:String, size:String? = null):String? {
+        if (!artworkReady) return null
+        if (following) {
+            val server = site?.server ?: return null
+            if (!path.matches(Regex("/[a-zA-Z0-9_-]+[.](jpg|png|webp)"))) return null
+            val url = "https://image.tmdb.org/t/p/${size ?: "w1280"}$path"
+            return "$server/api/image-proxy?url=" + android.net.Uri.encode(url)
+        }
         val root = Services["tmdbImage"].trimEnd('/')
         if (root.isBlank() || !path.matches(Regex("/[a-zA-Z0-9_.-]+[.](jpg|png|webp)"))) return null
         val base = if (size == null) root else root.replace(Regex("/t/p/(original|w[0-9]+)$"),"/t/p/$size")
@@ -117,20 +157,25 @@ internal object Tmdb {
         val ref = resolve(film) ?: return@withContext null
         val kind = ref.substringBefore('/')
         val movie = kind == "movie"
-        val full = try {
+        val full = if (following && site?.tmdb?.detect() != true) request(ref) else try {
             withTimeoutOrNull(7500) {
                 request(ref, mapOf("append_to_response" to "credits,recommendations,similar"))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiFailure) {
-            if (e.status in listOf(401,403,404,429)) throw e
+            if (e.status in listOf(401,403,429) || (e.status == 404 && !following)) throw e
             null
         } catch (_: java.io.IOException) {
             null
         }
         val item = full ?: request(ref)
-        val credits = item.optJSONObject("credits")
+        val credits = item.optJSONObject("credits") ?: if (following) {
+            try {
+                withTimeoutOrNull(2200) { request("$ref/credits") }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        } else null
         fun person(row:JSONObject, role:String) = Person(row.text("name"),role,image(row.text("profile_path"),"w185"))
         val people = credits?.rows("crew").orEmpty().filter { it.text("job")=="Director" }.take(3).map { person(it,"导演") } +
             item.rows("created_by").take(2).map { person(it,"主创") } +

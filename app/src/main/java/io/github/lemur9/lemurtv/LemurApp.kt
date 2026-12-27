@@ -84,6 +84,9 @@ private fun Browse(account: Account, catalog: Catalog) {
             }
         }
     }
+    LaunchedEffect(page, search.service) {
+        if (page != "设置" && Services["tmdbMode"] == FOLLOW_SITE) search.service.api.tmdb.detect()
+    }
     val discovery = remember(page, search.service) {
         if (page in io.github.lemur9.lemurtv.data.channels) search.service.let {
             DiscoveryState(page, it.api, account.cache, account.scope, { sync.history.films }, account::sessionExpired)

@@ -42,7 +42,7 @@ internal fun PosterProvider(api: MoonApi?, content: @Composable () -> Unit) {
                 val url = chain.request().url
                 val request = chain.request().newBuilder()
                     .removeHeader("Cookie").removeHeader("Authorization").removeHeader("Referer")
-                if (url.host.endsWith(".doubanio.com") && Services["referer"].isNotBlank()) request.header("Referer", Services["referer"] + "/")
+                if (url.host.endsWith(".doubanio.com")) request.header("Referer", "https://movie.douban.com/")
                 chain.proceed(request.build())
             }.build()
         ImageLoader.Builder(context).components {
@@ -55,7 +55,7 @@ internal fun PosterProvider(api: MoonApi?, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun imageModel(url: String): Any? {
+internal fun imageModel(url: String): Any? {
     val api = posterApi.current
     val address = remember(url,api) {
         val raw = url.toHttpUrlOrNull()
@@ -66,7 +66,7 @@ private fun imageModel(url: String): Any? {
             raw?.host?.endsWith(".doubanio.com") == true && Services["imageRoute"] == "站点代理" -> raw
             else -> null
         }?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
-            (it.host == "lain.bgm.tv" || it.host.endsWith(".doubanio.com")) }
+            (it.host == "image.tmdb.org" || it.host == "lain.bgm.tv" || it.host.endsWith(".doubanio.com")) }
     }
     val model by key(url,api) {
         produceState<Any?>(if (address == null || api == null) url else null) {
@@ -106,12 +106,14 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
             }
             if (backdrop != null && backdrop != url && !backgroundFailed) {
                 val artwork = imageModel(backdrop)
-                val background = remember(artwork, context) {
-                    ImageRequest.Builder(context).data(artwork).size(1280, 720).crossfade(220).build()
+                if (artwork != null) {
+                    val background = remember(artwork, context) {
+                        ImageRequest.Builder(context).data(artwork).size(1280, 720).crossfade(220).build()
+                    }
+                    AsyncImage(model = background, contentDescription = null, imageLoader = loader,
+                        onError = { backgroundFailed = true },
+                        modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                 }
-                AsyncImage(model = background, contentDescription = null, imageLoader = loader,
-                    onError = { backgroundFailed = true },
-                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             }
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                 0f to Night.copy(.95f), .35f to Night.copy(.82f), .61f to Night.copy(.46f), .78f to Night.copy(.12f), 1f to Night.copy(.08f)))
