@@ -82,7 +82,6 @@ internal fun Detail(
                 .thenByDescending { it.weight }.thenByDescending { it.episodes.size })
     }
     val timing = remember { SourceTiming() }
-    if (active == null && panel != "简介") ProbeSources(timing, choices, episode)
     var initialKey by rememberSaveable { mutableStateOf<String?>(null) }
     val preferredKey = manual ?: original ?: initialKey
     val selected = if (preferredKey == null) choices.firstOrNull() else choices.find { it.key == preferredKey }
@@ -91,7 +90,8 @@ internal fun Detail(
     }
     val entries = selected?.episodes.orEmpty()
     val count = entries.size
-    val chosen = episode.coerceIn(1, count.coerceAtLeast(1))
+    val chosen = nextEpisode(episode.coerceIn(1, count.coerceAtLeast(1)), count, progress::finished)
+    if (active == null && panel != "简介") ProbeSources(timing, choices, chosen)
     var metadataReady by remember(film) { mutableStateOf(false) }
     val credits by produceState<Credits?>(null,film) {
         value = metadata { Tmdb.details(film) }
@@ -287,7 +287,7 @@ internal fun Detail(
             }
         }
         if (panel == "播放来源") {
-            SourcePanel(choices, selected?.key, episode, timing, ::closePanel, current.loading,
+            SourcePanel(choices, selected?.key, chosen, timing, ::closePanel, current.loading,
                 sourceMessage, retry = ::reloadSources) { source ->
                 manual = source.key
                 direct = source

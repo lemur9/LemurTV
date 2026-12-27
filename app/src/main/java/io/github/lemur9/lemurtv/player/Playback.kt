@@ -42,6 +42,7 @@ internal class Playback(
     private var released = false
     val syncStatus get() = sync.status
     var outroStart = 0L
+    var creditsStart = 0L
     val next get() = episode < source.episodes.size
 
     init {
@@ -65,7 +66,9 @@ internal class Playback(
             position = engine.currentPosition.coerceAtLeast(0)
             duration = engine.duration.coerceAtLeast(0)
             buffered = engine.bufferedPosition
-            if (position > 1000 && !progress.watched(episode)) progress.save(episode, engine.original(position), engine.original(duration))
+            val atCredits = creditsStart > 0 && position >= creditsStart
+            if ((position >= WATCHED_MS && !progress.watched(episode)) ||
+                (atCredits && !progress.finished(episode))) save()
             val now = android.os.SystemClock.elapsedRealtime()
             if ((pausedSeekAt != 0L && now >= pausedSeekAt) || (playing && now - lastWrite >= 15000)) save()
         }
@@ -86,13 +89,15 @@ internal class Playback(
     fun save() {
         pausedSeekAt = 0L
         if (!rendered || released) return
-        val time = engine.original(if (engine.duration > 0) engine.currentPosition else position)
+        val current = if (engine.duration > 0) engine.currentPosition else position
+        val atCredits = creditsStart > 0 && current >= creditsStart
+        val time = engine.original(current)
         val total = engine.original(engine.duration.takeIf { it > 0 } ?: duration)
-        if (total <= 0 || time < 1000 || lastSaved == time / 1000) return
+        if (total <= 0 || time < 1000 || (lastSaved == time / 1000 && (!atCredits || progress.finished(episode)))) return
         lastSaved = time / 1000
         lastWrite = android.os.SystemClock.elapsedRealtime()
         val savedAt = System.currentTimeMillis()
-        progress.save(episode, time, total, savedAt)
+        progress.save(episode, time, total, savedAt, atCredits)
         sync.save(source, episode, time, total, savedAt, progress.snapshot())
     }
 
@@ -119,6 +124,7 @@ internal class Playback(
         error = ""
         position = start.coerceAtLeast(0)
         outroStart = 0
+        creditsStart = 0
         duration = 0
         buffered = 0
         lastSaved = -1

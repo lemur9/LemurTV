@@ -1,5 +1,13 @@
 package io.github.lemur9.lemurtv
 
+import io.github.lemur9.lemurtv.data.EpisodePoint
+
+// Only advance beyond completed episodes. Never infer that earlier episodes were watched.
+internal fun nextEpisode(number: Int, total: Int, finished: (Int) -> Boolean): Int {
+    if (number >= total || !finished(number)) return number
+    return ((number + 1)..total).firstOrNull { !finished(it) } ?: number
+}
+
 internal data class Film(
     val name: String,
     val rating: String,
@@ -16,9 +24,19 @@ internal data class Film(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val savedAt: Long = 0,
-    val episodePoints: Map<Int, io.github.lemur9.lemurtv.data.EpisodePoint> = emptyMap()
+    val episodePoints: Map<Int, EpisodePoint> = emptyMap(),
+    val episodeCount: Int = 1
 ) {
+    private fun point(number: Int) = episodePoints[number] ?: if (number == (episode ?: 1))
+        EpisodePoint(positionMs, durationMs, savedAt) else null
+    val completed get() = point(episode ?: 1)?.finished == true
+    private val following get() = episode?.let { current ->
+        nextEpisode(current, episodeCount) { point(it)?.finished == true }.takeIf { it != current }
+    }
+    val fullyWatched get() = completed && following == null
     val action get() = when {
+        following != null -> "播放第 $following 集"
+        completed -> "重新播放"
         episode != null -> "续播第 $episode 集"
         progress > 0 -> "继续播放"
         else -> "查看详情"
@@ -36,7 +54,7 @@ internal data class Catalog(
         .distinctBy { it.name to it.info }.take(4)
     val visible = rows.mapValues { (title, cards) ->
         if (title != "继续观看") cards else cards.sortedWith(compareBy<Film> {
-            it.durationMs > 0 && it.durationMs - it.positionMs <= 5000
+            it.fullyWatched
         }.thenByDescending { it.savedAt })
     }.entries.sortedBy { it.key != "继续观看" }.associate { it.toPair() }.filterValues { it.isNotEmpty() }.mapValues { (name, items) ->
         items.take(if (name == "继续观看") 20 else 25)

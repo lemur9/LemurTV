@@ -36,12 +36,14 @@ internal class HomeRepository(private val api: MoonApi) {
             val time = item.optLong("play_time").coerceAtLeast(0)
             val progress = if (total > 0) (time.toFloat() / total).coerceIn(0f, 1f) else 0f
             val episode = item.optInt("index").takeIf { it > 0 && item.optInt("total_episodes") > 1 }
+            val points = item.episodePoints()
+            val point = points[episode ?: 1] ?: EpisodePoint(time * 1000, total * 1000, item.optLong("save_time"))
             val elapsed = if (time < 60) "$time 秒" else "${time / 60} 分钟"
             val watched = (episode?.let { "第 $it 集 · " } ?: "") +
-                if (total > 0 && total - time <= 5) "已看完" else "观看中 · $elapsed"
+                if (point.finished) "已看完" else "观看中 · $elapsed"
             val film = Film(name, "", year, item.text("source_name"), progress, watched, episode,
                 "record:$key", cover(item.text("cover")), searchTitle = item.text("search_title").withoutYear(year).ifBlank { name },
-                positionMs = time * 1000, durationMs = total * 1000, savedAt = item.optLong("save_time"), episodePoints = item.episodePoints())
+                positionMs = time * 1000, durationMs = total * 1000, savedAt = item.optLong("save_time"), episodePoints = points, episodeCount = item.optInt("total_episodes", 1).coerceAtLeast(1))
             item.optLong("save_time") to film
         }.sortedByDescending { it.first }.map { it.second }
             .let { if (grouped) it.distinctBy { film -> film.titleKey() to film.year() } else it }.toList()

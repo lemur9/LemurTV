@@ -143,7 +143,9 @@ internal class SkipRanges(private val prefs: SharedPreferences, private val key:
     }
 
     fun check(p:Playback) {
-        val active = if (enabled) timeline(p.duration).active else emptyList()
+        val intervals = timeline(p.duration).active
+        p.creditsStart = intervals.firstOrNull { it.name == "片尾" }?.start ?: 0L
+        val active = if (enabled) intervals else emptyList()
         p.outroStart = active.firstOrNull {
             it.end == p.duration
         }?.start ?: 0
