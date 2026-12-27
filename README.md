@@ -2,7 +2,7 @@
 
 为 Android TV 和投影仪设计的点播客户端。用遥控器选片、切换播放来源、查看分集信息，或从上次看到的位置继续播放。
 
-**[下载最新版](https://github.com/lemur9/LemurTV/releases/latest)　·　[完整演示 · 60 秒 · 1080p](https://raw.githubusercontent.com/lemur9/LemurTV/main/docs/demo/lemurtv-v1.3.0.mp4)　·　[安装与升级](#安装与升级)　·　[遥控器操作](#遥控器操作)**
+**[下载最新版](https://github.com/lemur9/LemurTV/releases/latest)　·　[完整演示 · 60 秒 · 1080p](https://raw.githubusercontent.com/lemur9/LemurTV/main/docs/demo/lemurtv-v1.3.0.mp4)　·　[安装与升级](#安装与升级)　·　[遥控器操作](#遥控器操作)　·　[免责声明](#免责声明)　·　[MIT](LICENSE)**
 
 [![LemurTV 投影仪实录，展示首页轮播、分类筛选、分集资料和播放来源测速](docs/demo/preview.webp)](https://raw.githubusercontent.com/lemur9/LemurTV/main/docs/demo/lemurtv-v1.3.0.mp4)
 
@@ -71,3 +71,16 @@
 正式版使用根目录未入库的 key.properties，或通过 -PreleaseSigningFile 指定配置文件。storeFile 相对配置文件所在目录解析，另需 storePassword、keyAlias、keyPassword。使用 ./gradlew :app:assembleRelease 构建并核验签名。
 
 发布维护请参阅[检查与发布流程](docs/MAINTENANCE.md)。
+
+## 免责声明
+
+LemurTV 是独立开发的 Android TV 点播客户端。本仓库不提供影视片源或播放服务。请自行配置可信的服务站点，仅访问有权观看的内容，并遵守适用法律和服务条款。
+
+- **第三方服务**　影片、海报、评分、分集资料和弹幕等内容由第三方提供，相关权利归各自权利人所有。兼容某项服务不代表获得该服务的官方认可或背书。
+- **播放与过滤**　请仅在获得许可的范围内使用广告过滤等功能，不得用于绕过付费授权或访问控制。
+- **使用风险**　软件按现状提供。项目不保证第三方服务持续可用或数据准确。担保与责任限制详见[许可证](LICENSE)。
+- **版权反馈**　如发现本仓库或演示素材涉及侵权，请通过 [GitHub Issues](https://github.com/lemur9/LemurTV/issues) 提供相关链接、具体位置和权利说明，方便维护者核查处理。请勿公开提交身份证件、账号、密钥或其他敏感信息。
+
+## 开源许可
+
+除另有注明外，LemurTV 的原创代码采用 [MIT 许可证](LICENSE) 发布。第三方代码和依赖沿用各自的许可证，包括 [noble-ciphers 的 MIT 许可](app/src/main/assets/noble-ciphers-LICENSE.txt)。演示视频和截图中出现的第三方影视画面、海报及商标不在本项目的代码授权范围内。
