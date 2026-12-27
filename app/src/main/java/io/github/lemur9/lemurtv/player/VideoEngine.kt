@@ -55,7 +55,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     VideoEngine, Player.Listener {
     private val app = context.applicationContext
     private var ads: AdFilter? = null
-    var filterSource = false
+    var adPolicy = AdPolicy.OFF
     private var resume = 0L
     override fun original(ms: Long) = ads?.times?.original(ms) ?: ms
     private var recoveringUntil = 0L
@@ -216,7 +216,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         player.playWhenReady = autoplay
         events.buffering(true)
         ads?.close()
-        ads = if (hls && filterSource && Services["adFilter"] != "关闭") AdFilter(app) else null
+        ads = if (hls && adPolicy != AdPolicy.OFF && Services["adFilter"] != "关闭") AdFilter(app, adPolicy) else null
         nextEpisode.ads = ads
         resume = start
         player.setMediaSource(cache.source(item, hls, ads), start)

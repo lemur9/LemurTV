@@ -138,8 +138,7 @@ internal class Playback(
             return
         }
         loading = true
-        (engine as? Media3Engine)?.filterSource = target.name.contains("如意") ||
-            target.name.contains("电影天堂") || target.key.substringBefore('+') in setOf("rycj", "dyttzy")
+        (engine as? Media3Engine)?.adPolicy = adPolicy(target.key, target.name)
         engine.load(url, position, autoplay, speed)
         updatePlayAction()
     }

@@ -95,7 +95,10 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, p
         })
     }
 
+    fun verifiedWindow(indices: List<Int>) = !pending && indices.all(heads::containsKey)
+
     fun opening(): List<Int> {
+        list.repeatedWindow()?.let { return it }
         val likely = groups.indices.filter { it in 1 until groups.lastIndex && groups[it].priority }
         return if (likely.size in 1..8) likely.flatMap { listOf(it, it-1, it+1) }.distinct()
         else groups.indices.toList()
@@ -120,8 +123,11 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, p
         for (i in 1 until groups.lastIndex) {
             val prev = heads[i-1] ?: continue
             val ad = heads[i] ?: continue
-            if (ad.pts !in 0..3000 || prev.pts < 5000) continue
-            val bridge = prev.pts + groups[i].start - groups[i-1].start
+            if (ad.pts !in 0..3000) continue
+            // A long opening group can start near zero. Check the clock at the splice.
+            val previous = groups[i - 1]
+            val bridge = prev.pts + (previous.end - previous.start)
+            if (bridge < 5000) continue
             for (last in i..minOf(i+1, groups.lastIndex-1)) {
                 val after = heads[last+1] ?: continue
                 val length = groups[last].end - groups[i].start
@@ -163,6 +169,6 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, p
                     (h.size == 0 || end.size == 0 || end.size == h.size)
             }
         }.flatten().toSet()
-        return found.takeIf(list::valid) ?: emptySet()
+        return list.confirmed(found)
     }
 }
