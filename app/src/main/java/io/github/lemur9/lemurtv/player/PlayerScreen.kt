@@ -65,6 +65,10 @@ internal fun PlayerScreen(
         onDispose { controls.flush() }
     }
     val track=remember(api,p.source.key,p.episode) { api?.takeIf { Services.comments(it.server).isNotBlank() }?.let { CommentTrack(it,p.source,p.episode,prefs) } }
+    val comments = remember(track) { track?.let { CommentControls(style, it) } }
+    DisposableEffect(comments, p.panel) {
+        onDispose { comments?.flush() }
+    }
     var picking by remember(track) { mutableStateOf(false) }
     fun enable(value:Boolean) {
         show=value
@@ -74,10 +78,6 @@ internal fun PlayerScreen(
         "下一集","选集","换源","${p.speed}×","弹幕","更多")
     val items = when (p.panel) {
         "更多" -> listOf("片头片尾","播放信息",if (p.engine is Media3Engine) "切换到 MPV" else "切换到 ExoPlayer")
-        "弹幕" -> if (track==null) emptyList() else listOf(
-            "显示弹幕    "+if (show) "开" else "关","弹幕设置",
-            "偏移    ${track.offsetLabel}","手动搜索与选集","清除本集手动匹配")
-        "弹幕设置" -> style.menu()
         "选集" -> p.source.episodes
         "倍速" -> speeds.map { "$it ×" }
         else -> emptyList()
@@ -91,6 +91,7 @@ internal fun PlayerScreen(
             if (resumeAfterRanges && p.error.isBlank() && !p.engine.ended) p.engine.play()
             resumeAfterRanges = false
         }
+        if (name == "弹幕") comments?.preview = false
         p.panel = name
         cursor = when (name) {
             "选集" -> p.episode - 1
@@ -105,18 +106,7 @@ internal fun PlayerScreen(
                 1 -> { p.panel=""; p.stats = !p.stats }
                 2 -> { p.panel=""; p.switchEngine() }
             }
-            "弹幕" -> if (track!=null) when (cursor) {
-                0 -> enable(!show)
-                1 -> open("弹幕设置")
-                2 -> track.adjust(0)
-                3 -> picking=true
-                4 -> track.choose(0,"")
-            }
-            "弹幕设置" -> when (style.key(cursor)) {
-                "block" -> editingWords = true
-                "offset" -> style.save("offset","0")
-                else -> { open("弹幕"); cursor = 1 }
-            }
+            "弹幕" -> comments?.press(show, ::enable, { picking = true }, { editingWords = true })
             "选集" -> p.switchEpisode(cursor + 1)
             "倍速" -> {
                 p.speed = speeds[cursor]
@@ -137,7 +127,7 @@ internal fun PlayerScreen(
         android.util.Log.d("LemurBack","time=$now visible=${p.visible} panel=${p.panel} last=$exitStarted")
         when {
             p.panel == "片头片尾" -> if (controls.editing) controls.finishEdit() else open("更多")
-            p.panel == "弹幕设置" -> { open("弹幕"); cursor = 1 }
+            p.panel == "弹幕" && comments?.preview == true -> comments.preview = false
             p.panel.isNotEmpty() -> { p.panel = ""; p.reveal() }
             p.stats -> p.stats = false
             p.visible || p.preview.target != null -> {
@@ -167,7 +157,11 @@ internal fun PlayerScreen(
             key == K.KEYCODE_MEDIA_FAST_FORWARD || key == K.KEYCODE_MEDIA_REWIND
         if (event.action != K.ACTION_DOWN) {
             if (jumpKey && event.action == K.ACTION_UP) {
-                if (p.panel == "片头片尾") controls.release(key) else p.preview.up()
+                when (p.panel) {
+                    "片头片尾" -> controls.release(key)
+                    "弹幕" -> comments?.flush()
+                    else -> p.preview.up()
+                }
             }
             return true
         }
@@ -186,14 +180,13 @@ internal fun PlayerScreen(
                 K.KEYCODE_MEDIA_PLAY, K.KEYCODE_MEDIA_PAUSE)) resumeAfterRanges = false
         when (key) {
             K.KEYCODE_DPAD_LEFT, K.KEYCODE_DPAD_RIGHT -> when {
-                p.panel == "弹幕" -> if (cursor==2 && track!=null) track.adjust(track.offset+direction*1000)
-                p.panel == "弹幕设置" -> cursor = (cursor + direction).coerceIn(items.indices)
+                p.panel == "弹幕" -> comments?.adjust(direction, ::enable)
                 items.isNotEmpty() -> cursor = (cursor + direction * 8).coerceIn(items.indices)
                 !visible || seeking -> { seeking = true; p.move(event, direction) }
                 else -> p.selected = (p.selected + direction).coerceIn(commands.indices)
             }
             K.KEYCODE_DPAD_UP, K.KEYCODE_DPAD_DOWN -> when {
-                p.panel == "弹幕设置" -> style.adjust(cursor, if (key == K.KEYCODE_DPAD_UP) 1 else -1)
+                p.panel == "弹幕" -> comments?.move(direction)
                 items.isNotEmpty() -> cursor = (cursor + direction).coerceIn(items.indices)
                 else -> { seeking = direction < 0; p.selected = 0 }
             }
@@ -214,6 +207,7 @@ internal fun PlayerScreen(
     BackHandler { handleBack(android.os.SystemClock.uptimeMillis()) }
     val pauseRanges by rememberUpdatedState {
         resumeAfterRanges = false
+        comments?.flush()
         controls.flush()
     }
     DisposableEffect(p) {
@@ -258,9 +252,7 @@ internal fun PlayerScreen(
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show && track != null)
         if (editingWords) {
-            SettingEditor("屏蔽词 · 以逗号分隔",style["block"],false,{ editingWords = false }) {
-                style.save("block",it.trim())
-            }
+            CommentWords(style) { editingWords = false }
         }
         val message = p.error
         val hint = p.notice
@@ -298,13 +290,8 @@ internal fun PlayerScreen(
                     p.reveal()
                 } else if (p.episode in 1..source.urls.size) p.switchSource(source)
             }
-        } else if (p.panel == "弹幕设置" && cursor in items.indices) {
-            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp)
-                .background(Night.copy(.9f), RoundedCornerShape(20.dp)).padding(28.dp,14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Label("${cursor+1} / ${items.size}    ${items[cursor]}", 26, Mint, true)
-                if (!show) Label("弹幕已关闭", 20)
-            }
+        } else if (p.panel == "弹幕" && comments != null) {
+            CommentPanel(comments, show)
         } else if (items.isNotEmpty()) {
             val scroll = rememberLazyListState()
             LaunchedEffect(cursor) { scroll.scrollToItem((cursor - 3).coerceAtLeast(0)) }
@@ -328,7 +315,7 @@ internal fun PlayerScreen(
                 if (p.panel == "选集" && progress.watched(cursor + 1)) {
                     Label(if (progress.finished(cursor + 1)) "已看完" else "观看中  ${clock(progress.resume(cursor + 1))}", 21, Mint)
                 } else {
-                    val status = if (p.panel == "弹幕") track?.label?.ifBlank { track.status }.orEmpty() else p.notice
+                    val status = p.notice
                     if (status.isNotBlank()) Label(status, 21, Mint)
                 }
             }

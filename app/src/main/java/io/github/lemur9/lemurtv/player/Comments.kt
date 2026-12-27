@@ -37,7 +37,8 @@ private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: 
     }
     val blocked=words.split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
     val ctx = currentCoroutineContext()
-    return raw.mapNotNull { (t,s) ->
+    return raw.mapNotNull { line ->
+        val (t,s) = line
         ctx.ensureActive()
         if (blocked.any { s.contains(it,true) }) return@mapNotNull null
         val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
@@ -49,7 +50,7 @@ private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: 
         if (lane < 0) null else {
             free[lane] = t+maxOf(interval,safe)
             last[lane]=t
-            Line(t,s,lane)
+            line.copy(lane = lane)
         }
     }
 }
@@ -74,7 +75,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         track.notice = track.status
         try {
             raw = withContext(Dispatchers.Default) { track.load(automatic,manual) }
-            android.util.Log.i("LemurPlayback", "comments=${raw.size} episode=$episode")
+            android.util.Log.i("LemurPlayback", "comments=${raw.size} colored=${raw.count { it.color != -1 }} episode=$episode")
             track.notice = if (raw.isEmpty()) "暂无弹幕" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -180,9 +181,10 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     val budget = remember(context) {
         if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) 3 else 6
     }
-    val glyphs = remember(lines, font, scale, alpha, budget) {
-        object : android.util.LruCache<String, Bitmap>(budget * 1024 * 1024) {
-            override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    val colored = style["color"] == "开启"
+    val glyphs = remember(lines, font, scale, alpha, budget, colored) {
+        object : android.util.LruCache<Line, Bitmap>(budget * 1024 * 1024) {
+            override fun sizeOf(key: Line, value: Bitmap) = value.allocationByteCount
         }
     }
     val filter = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
@@ -206,12 +208,14 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                     ensureActive()
                     val line = lines[i]
                     if (line.ms >= until) break
-                    if (glyphs.get(line.text) != null || line.pixels !in 1f..2048f) continue
+                    if (glyphs.get(line) != null || line.pixels !in 1f..2048f) continue
                     val bitmap = Bitmap.createBitmap(line.pixels.toInt() + 14,
                         bitmapHeight, Bitmap.Config.ARGB_8888)
+                    brush.color = if (colored) line.color else -1
+                    brush.alpha = alpha
                     android.graphics.Canvas(bitmap).drawText(line.text, 6f, 6f - metrics.top, brush)
                     bitmap.prepareToDraw()
-                    glyphs.put(line.text, bitmap)
+                    glyphs.put(line, bitmap)
                 }
                 lastSecond = second
                 preparedUntil = until
@@ -219,8 +223,9 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         }
     }
     val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340 else 115) else 0
-    val drawHeight = minOf(lanes * font * 1.35f + font, (900 - reserved - if (reserved > 0) 265 else 0).toFloat())
-    Canvas(Modifier.fillMaxWidth().padding(top = reserved.dp).height(drawHeight.dp).graphicsLayer()) {
+    val drawHeight = minOf(height, 900 - reserved - if (reserved > 0) 265 else 0)
+    val spacing = drawHeight.toFloat() / lanes
+    Canvas(Modifier.fillMaxWidth().padding(top = reserved.dp).height(drawHeight.dp).graphicsLayer { clip = true }) {
         val now = time-offset
         paint.textSize = font*density
         paint.color = android.graphics.Color.WHITE
@@ -231,10 +236,14 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
             val line = lines[i]
             if (line.ms > now) break
             val x = size.width - (size.width+line.pixels)*((now-line.ms)/travel).toFloat()
-            val y = (line.lane+1)*paint.textSize*1.35f
+            val y = ((line.lane + .5f) * spacing + font * .35f) * density
             if (y > size.height) continue
-            val bitmap = glyphs.get(line.text)
-            if (bitmap == null) canvas.drawText(line.text, x, y, paint)
+            val bitmap = glyphs.get(line)
+            if (bitmap == null) {
+                paint.color = if (colored) line.color else -1
+                paint.alpha = alpha
+                canvas.drawText(line.text, x, y, paint)
+            }
             else canvas.drawBitmap(bitmap, x - 6f, y + top - 6f, filter)
         }
     }

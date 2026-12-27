@@ -34,7 +34,7 @@ internal fun CommentPicker(track:CommentTrack, close:()->Unit, matched:()->Unit)
         CompositionLocalProvider(LocalDensity provides density) {
             Column(Modifier.width(1200.dp).height(800.dp).background(Night).padding(46.dp),
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                Label("手动匹配弹幕    ·    第${track.number}集",32,Mint,true)
+                Label("手动匹配弹幕 · 第 ${track.number} 集",32,Mint,true)
                 Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.weight(1f)) { Field("输入片名",word,KeyboardType.Text) }
                     Action("搜索",Modifier.focusRequester(first)) {

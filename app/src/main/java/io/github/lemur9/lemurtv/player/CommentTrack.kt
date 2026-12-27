@@ -6,7 +6,7 @@ import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-internal data class Line(val ms: Long, val text: String, val lane: Int, val pixels: Float = 0f)
+internal data class Line(val ms: Long, val text: String, val lane: Int, val pixels: Float = 0f, val color: Int = -1)
 private fun JSONObject.entries(key: String): List<JSONObject> {
     val a = optJSONArray(key) ?: return emptyList()
     return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
@@ -35,9 +35,14 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     var revision by mutableIntStateOf(0)
     var status by mutableStateOf("")
     var notice by mutableStateOf("")
+    private var savedOffset = offset
     fun adjust(ms:Int) {
         offset=ms.coerceIn(-86400000,86400000)
+    }
+    fun flushOffset() {
+        if (offset == savedOffset) return
         prefs.edit().putInt("delay$key",offset).apply()
+        savedOffset = offset
     }
     fun choose(id:Long,title:String) {
         selected=id
@@ -158,11 +163,18 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         val tag=LineKey(api.cacheIdentity, key, number, eid)
         commentCache.get(tag)?.let { return it }
         val raw = query("comment","episodeId","$eid","comment/$eid").entries("comments")
-        if (raw.isEmpty()) return emptyList()
+        if (raw.isEmpty()) {
+            android.util.Log.d("LemurPlayback", "comments empty response episode=$number")
+            return emptyList()
+        }
         return raw.mapNotNull {
-            val time = it.optString("p").substringBefore(',').toDoubleOrNull() ?: return@mapNotNull null
+            val fields = it.optString("p").split(',', limit = 5)
+            val time = fields.first().toDoubleOrNull() ?: return@mapNotNull null
             val text = it.optString("m").trim().replace('\n',' ').take(32)
-            if (text.isBlank() || !time.isFinite() || time < 0) null else Line((time*1000).toLong(),text,0)
+            // Compact comments omit the font field; extended comments include it.
+            val rgb = fields.getOrNull(if (fields.size >= 5) 3 else 2)?.toIntOrNull()
+                ?.takeIf { n -> n in 1..0xffffff } ?: 0xffffff
+            if (text.isBlank() || !time.isFinite() || time < 0) null else Line((time*1000).toLong(),text,0,color = rgb or -0x100000)
         }.sortedBy { it.ms }.also { commentCache.put(tag,it) }
     }
 }
