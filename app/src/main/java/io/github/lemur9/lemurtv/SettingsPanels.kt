@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -43,7 +42,7 @@ internal fun ColumnScope.DeviceSettings(account: Account) {
     LaunchedEffect(confirm) { if (confirm) { delay(4000); confirm = false } }
     SettingRow(if (confirm) "再次确认退出登录" else "退出本机登录", modifier = Modifier.onFocusChanged {
         if (!it.hasFocus) confirm = false
-    }) {
+    }, confirmingLogout = confirm) {
         if (confirm) { activity.remote.stop(); account.signOut() } else confirm=true
     }
 }
@@ -74,13 +73,7 @@ internal fun ColumnScope.UpdateSettings() {
     Spacer(Modifier.weight(1f))
     SettingRow(updates.action) { updates.activate(activity) }
     SettingRow("自动下载新版本", if (updates.automatic) "开启 · 安装前确认" else "关闭",
-        Modifier.onPreviewKeyEvent { e ->
-            if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) false
-            else {
-                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) updates.toggle()
-                true
-            }
-        }, arrow=false) { updates.toggle() }
+        adjust = { updates.toggle() }) { updates.toggle() }
 }
 
 internal fun lanAddress() = runCatching {
@@ -114,7 +107,7 @@ internal fun CacheSettings(search: SearchState, cards: HomeCache,report: (String
         }
     }
     LaunchedEffect(context) { refresh(false) }
-    SettingRow("清理视频缓存", if (clearing) "正在清理" else size, arrow = false) {
+    SettingRow("清理视频缓存", if (clearing) "正在清理" else size) {
         if (!clearing) {
             clearing = true
             scope.launch { refresh(true) }
@@ -154,7 +147,7 @@ internal fun PhoneSettings(remote: WebRemote) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             Label("手机配置与遥控", 32, bold = true)
             Label("请连接同一可信局域网", 22, Muted)
-            SettingRow(if (remote.link.isEmpty()) "显示二维码" else "关闭连接", arrow = true) {
+            SettingRow(if (remote.link.isEmpty()) "显示二维码" else "关闭连接") {
                 if (remote.link.isNotEmpty()) remote.stop()
                 else if (address != null) remote.start(address)
             }

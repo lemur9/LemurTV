@@ -12,14 +12,16 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalDensity
 import io.github.lemur9.lemurtv.data.libraryKey
 
 @Composable
-internal fun Profile(
+internal fun BoxScope.Profile(
     account: Account, sync: io.github.lemur9.lemurtv.data.HistorySync, startHistory: Boolean, favorites: List<Film>, history: List<Film>,
-    navigate: (String) -> Unit, open: (Film) -> Unit
+    navigate: (String) -> Unit, open: (Film) -> Unit,
+    actions: RecentActions, historyBatch: HistoryBatch?, favoritesBatch: HistoryBatch?, undo: (Boolean) -> Unit
 ) {
     var recent by rememberSaveable { mutableStateOf(startHistory) }
     val items = if (recent) history else favorites
@@ -60,6 +62,22 @@ internal fun Profile(
         last = null
     }
     BackHandler(editing) { done() }
+    val single = !editing
+    val batch = if (recent) historyBatch else favoritesBatch
+    BackHandler(single && batch != null) { undo(recent) }
+    var refill by remember { mutableStateOf<String?>(null) }
+    val replacement = remember { FocusRequester() }
+    LaunchedEffect(refill) {
+        val id = refill ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.id == id }
+        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.key == id }) {
+            grid.scrollToItem(index)
+        }
+        withFrameNanos { }
+        if (grid.layoutInfo.visibleItemsInfo.none { it.key == id } || !replacement.requestFocus())
+            tab.requestFocus()
+        refill = null
+    }
     LaunchedEffect(Unit) { sync.refresh() }
     LaunchedEffect(recent, editing) {
         val index = items.indexOfFirst { it.id == last }
@@ -143,12 +161,29 @@ internal fun Profile(
                     val display = if (recent || row == null) film else film.copy(
                         watched = row.watched, progress = row.progress, resultHint = "")
                     Box {
-                        FilmCard(display, recent || row != null,
-                            (if (film.id == last) Modifier.focusRequester(card) else Modifier)
-                                .focusProperties { if (index < 5) up = tab }) {
+                        val click = {
                             if (editing) checks = if (film.id in checks) checks - film.id else checks + film.id
                             else { last = film.id; open(film) }
                         }
+                        var focused by remember { mutableStateOf(false) }
+                        val options = profileOptions(recent)
+                        val control = if (single) rememberRecentControl(film.id, focused, options) else null
+                        val navigation = (if (film.id == last) Modifier.focusRequester(card) else Modifier)
+                            .focusProperties { if (index < 5) up = tab }
+                        val target = if (control == null) navigation else navigation
+                            .then(if (film.id == refill) Modifier.focusRequester(replacement) else Modifier)
+                            .onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent { event ->
+                                control.handle(event, options, click) {
+                                    refill = (items.getOrNull(index + 1) ?: items.getOrNull(index - 1))?.id
+                                    if (refill == null) tab.requestFocus()
+                                    if (recent) actions.remove(film) else actions.unfavorite(film)
+                                }
+                            }
+                        FilmCard(display, recent || row != null, target,
+                            overlay = if (control?.menu == true) {
+                                { RecentMenu(options, control.second) }
+                            } else null, open = click)
                         if (editing) {
                             val checked = film.id in checks
                             Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(32.dp)
@@ -162,6 +197,7 @@ internal fun Profile(
             }
         }
     }
+    if (single && batch != null) HistoryUndo(batch)
     if (pending.isNotEmpty()) {
         val accepted = remember { mutableStateOf(false) }
         val density = LocalDensity.current

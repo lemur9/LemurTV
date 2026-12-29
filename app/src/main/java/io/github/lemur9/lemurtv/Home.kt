@@ -94,11 +94,13 @@ internal fun HeroText(film: Film, detail: Boolean = false) {
 
 @Composable
 internal fun Home(
-    catalog: Catalog, returnTab: String?, onTabRestored: () -> Unit, retry: () -> Unit, saved: (Film) -> Boolean, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit
+    catalog: Catalog, returnTab: String?, onTabRestored: () -> Unit, retry: () -> Unit, saved: (Film) -> Boolean, toggle: (Film) -> Unit, navigate: (String) -> Unit, open: (Film) -> Unit,
+    actions: RecentActions, undo: (() -> Unit)?
 ) {
     var feature by rememberSaveable { mutableIntStateOf(0) }
     val featured = catalog.featured.ifEmpty { catalog.all.take(1) }
     if (featured.isEmpty()) {
+        androidx.activity.compose.BackHandler(undo != null) { undo?.invoke() }
         val settings = remember { FocusRequester() }
         Column {
             Header({ Modifier }) { navigate(it) }
@@ -149,6 +151,7 @@ internal fun Home(
     }
     val scroll = rememberScrollState()
     androidx.activity.compose.BackHandler(!last.startsWith("tab:")) { homeTab.requestFocus() }
+    androidx.activity.compose.BackHandler(undo != null) { undo?.invoke() }
     fun target(key: String): Modifier {
         val requester = if (last == key) Modifier.focusRequester(initial) else Modifier
         return requester.onFocusChanged { if (it.isFocused) last = key }
@@ -273,7 +276,8 @@ internal fun Home(
                         select = { id, column ->
                             screenColumn = column
                             last = tag + id
-                        }, open = open)
+                        }, open = open,
+                        recent = if (title == "继续观看") actions else null)
                 }
             }
             if (banner.isNotEmpty()) FailureNotice(banner, Modifier.padding(horizontal = 80.dp)) {

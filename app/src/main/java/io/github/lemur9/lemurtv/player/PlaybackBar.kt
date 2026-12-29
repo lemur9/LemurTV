@@ -99,13 +99,5 @@ internal fun BufferIndicator(modifier: Modifier) {
         visible = true
     }
     if (!visible) return
-    val rotation = rememberInfiniteTransition(label = "buffer").animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(950, easing = LinearEasing)), label = "angle"
-    )
-    Canvas(modifier.size(24.dp).semantics { contentDescription = "视频缓冲中" }) {
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(Color.White.copy(.24f), style = stroke)
-        drawArc(Mint, rotation.value, 105f, false, style = stroke)
-    }
+    LoadingRing(modifier.size(24.dp).semantics { contentDescription = "视频缓冲中" }, Mint, Color.White)
 }

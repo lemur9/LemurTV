@@ -78,7 +78,8 @@ internal fun imageModel(url: String): Any? {
 
 @Composable
 internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
-                    backdrop: String? = null, detail: Boolean = false, loadingLogo: Boolean = true) {
+                    backdrop: String? = null, detail: Boolean = false, loadingLogo: Boolean = true,
+                    onSettled: (() -> Unit)? = null) {
     val loader = checkNotNull(loaderKey.current)
     val model = imageModel(url)
     val context = LocalContext.current
@@ -92,6 +93,9 @@ internal fun Poster(url: String, modifier: Modifier, wide: Boolean = false,
     val painter = rememberAsyncImagePainter(model = request, imageLoader = loader)
     val state by painter.state.collectAsState()
     val loaded = state is AsyncImagePainter.State.Success
+    if (onSettled != null && request != null && (loaded || state is AsyncImagePainter.State.Error)) {
+        LaunchedEffect(request) { onSettled() }
+    }
     Box(modifier.background(Brush.linearGradient(listOf(Color(0xff19323a), Color(0xff101c27))))) {
         if (wide) {
             Box(Modifier.matchParentSize().background(Night))

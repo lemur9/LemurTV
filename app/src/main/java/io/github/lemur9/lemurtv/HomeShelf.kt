@@ -23,7 +23,7 @@ private const val ShelfSize = 5
 @Composable
 internal fun HomeShelf(
     title: String, items: List<Film>, entry: Modifier, remembered: String?,
-    column: () -> Int, select: (String, Int) -> Unit, open: (Film) -> Unit
+    column: () -> Int, select: (String, Int) -> Unit, open: (Film) -> Unit, recent: RecentActions? = null
 ) {
     val maxFirst = (items.size - ShelfSize).coerceAtLeast(0)
     var first by rememberSaveable { mutableIntStateOf(0) }
@@ -43,6 +43,9 @@ internal fun HomeShelf(
     }
 
     val current = (first + slot).coerceIn(items.indices)
+    val item = items[current]
+    val options = recent?.let { homeOptions(it.saved(item)) }.orEmpty()
+    val control = if (recent != null) rememberRecentControl(item.id, active, options) else null
     LaunchedEffect(ids) {
         first = first.coerceAtMost(maxFirst)
         if (active) {
@@ -73,10 +76,13 @@ internal fun HomeShelf(
             active = it.isFocused
         }.onPreviewKeyEvent { event ->
             val key = event.key
+            val native = event.nativeKeyEvent
+            if (recent != null && control != null && control.handle(event, options, { open(item) }) {
+                    if (it == CardOption.DELETE) recent.remove(item) else recent.toggle(item)
+                }) return@onPreviewKeyEvent true
             when (key) {
                 Key.DirectionLeft, Key.DirectionRight -> {
                     if (event.type == KeyEventType.KeyDown) {
-                        val native = event.nativeKeyEvent
                         if (native.repeatCount == 0 || native.eventTime - lastMove >= 100L) {
                             lastMove = native.eventTime
                             backwards = key == Key.DirectionLeft
@@ -114,7 +120,10 @@ internal fun HomeShelf(
                 ) {
                     itemsIndexed(items, key = { _, film -> film.id }) { index, film ->
                         FilmCard(film, title == "继续观看", Modifier.focusProperties { canFocus = false },
-                            rowFocus = active && index == current) {
+                            rowFocus = active && index == current,
+                            overlay = if (recent != null && control?.menu == true && index == current) {
+                                { RecentMenu(options, control.second) }
+                            } else null) {
                             choose(index, first)
                             open(film)
                         }

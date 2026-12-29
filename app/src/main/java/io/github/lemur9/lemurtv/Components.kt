@@ -1,7 +1,6 @@
 package io.github.lemur9.lemurtv
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -31,9 +30,23 @@ internal fun Label(
 )
 
 @Composable
+internal fun LoadingRing(modifier: Modifier, color: Color, trackColor: Color = color) {
+    val rotation = rememberInfiniteTransition(label = "buffer").animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(950, easing = LinearEasing)), label = "angle"
+    )
+    Canvas(modifier) {
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(trackColor.copy(.24f), style = stroke)
+        drawArc(color, rotation.value, 105f, false, style = stroke)
+    }
+}
+
+@Composable
 internal fun Action(
     label: String, modifier: Modifier = Modifier, compact: Boolean = false,
-    selected: Boolean = false, keycap: Boolean = false, watched: Boolean = false, finished: Boolean = false, onClick: () -> Unit
+    selected: Boolean = false, keycap: Boolean = false, watched: Boolean = false, finished: Boolean = false,
+    loading: Boolean = false, onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale = animateFloatAsState(if (focused) 1.045f else 1f, tween(130), label = "buttonFocus")
@@ -54,11 +67,17 @@ internal fun Action(
             .padding(horizontal = if (compact) 14.dp else 28.dp),
         contentAlignment = Alignment.Center
     ) {
-        Label(label, if (compact) 24 else 23, when {
+        val textColor = when {
             focused -> Night
             selected -> Mint
             else -> Color(0xffedf3f5)
-        }, focused || selected || !compact)
+        }
+        if (loading) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LoadingRing(Modifier.size(20.dp), if (focused) Night else Mint)
+                Label(label, 23, textColor, bold = true)
+            }
+        } else Label(label, if (compact) 24 else 23, textColor, focused || selected || !compact)
         if (watched) WatchedDot(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = 7.dp), finished)
     }
 }
@@ -84,7 +103,8 @@ internal fun RatingBadge(rating: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, rowFocus: Boolean? = null, open: () -> Unit) {
+internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, rowFocus: Boolean? = null,
+                      overlay: (@Composable () -> Unit)? = null, open: () -> Unit) {
     var ownFocus by remember { mutableStateOf(false) }
     val focused = rowFocus ?: ownFocus
     val zoom = animateFloatAsState(if (focused) 1.035f else 1f, tween(135), label = "cardFocus")
@@ -105,6 +125,7 @@ internal fun FilmCard(film: Film, resume: Boolean, modifier: Modifier, rowFocus:
                     Box(Modifier.fillMaxHeight().fillMaxWidth(film.progress.coerceIn(0f, 1f)).background(Mint))
                 }
             }
+            overlay?.invoke()
         }
         Spacer(Modifier.height(13.dp))
         Label(film.name, 24, if (focused) Mint else Color.White, true)
@@ -133,19 +154,27 @@ internal fun EmptyState(message: String) {
 private val surface = Color(0xff16232d)
 
 @Composable
-internal fun Chip(text: String, focused: Boolean, selected: Boolean, modifier: Modifier = Modifier) {
+internal fun Chip(text: String, focused: Boolean, selected: Boolean, modifier: Modifier = Modifier,
+                  marquee: Boolean = false, icon: (@Composable (Color) -> Unit)? = null) {
     Box(modifier.height(50.dp).background(when {
         focused -> Mint
         selected -> Mint.copy(.13f)
         else -> surface
     },RoundedCornerShape(13.dp)).padding(horizontal=20.dp),contentAlignment=Alignment.Center) {
-        Label(text,22,if (focused) Night else if (selected) Mint else Color.White,focused || selected)
+        val ink = if (focused) Night else if (selected) Mint else Color.White
+        if (icon != null) Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            icon(ink)
+            Label(text, 22, ink, focused || selected)
+        } else Label(text, 22, ink, focused || selected,
+            if (marquee && focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
     }
 }
 
 @Composable
-internal fun ChipButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun ChipButton(text: String, modifier: Modifier = Modifier, marquee: Boolean = false,
+                        icon: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Chip(text, focused, false, modifier.onFocusChanged { focused = it.isFocused }
-        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick))
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick), marquee, icon)
 }

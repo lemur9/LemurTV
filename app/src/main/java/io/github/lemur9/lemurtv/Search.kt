@@ -2,7 +2,17 @@ package io.github.lemur9.lemurtv
 
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.input.*
@@ -28,6 +38,24 @@ internal class SearchState(
         List(array.length()) { array.getString(it) }
     })
     private var job: Job? = null
+    // Keep this batch through details and live catalog refreshes, until search is exited.
+    var recommendations by mutableStateOf(emptyList<Film>())
+        private set
+    private var previous = emptyList<Film>()
+
+    fun refreshRecommendations(catalog: Catalog) {
+        recommendations = catalog.recommend(recommendations.ifEmpty { previous })
+    }
+
+    fun leaveSearch() {
+        previous = recommendations
+        recommendations = emptyList()
+    }
+
+    fun removeHistory(name: String) {
+        history = history - name
+        prefs.edit().putString("recent", JSONArray(history).toString()).apply()
+    }
 
     fun clearHistory() {
         history = emptyList()
@@ -80,9 +108,9 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
     val typed = state.input.text.toString().trim().take(100)
     val active = typed.isNotEmpty() && typed == state.query
     val result = state.results
-    val recommendations = remember(catalog) {
-        catalog.rows.filterKeys { it != "继续观看" }.values.flatMap { it.take(3) }
-            .distinctBy { it.id }.take(14)
+    val recommendations = state.recommendations
+    LaunchedEffect(catalog, typed.isEmpty()) {
+        if (typed.isEmpty() && recommendations.size < 14) state.refreshRecommendations(catalog)
     }
     val cards = remember(active, result, typed) {
         if (active) result.ranked(typed) else emptyList()
@@ -127,13 +155,20 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
         if (remote.searchOnly) remote.stop()
         phoneButton.requestFocus()
     }
-    val clearButton = remember { FocusRequester() }
+    val hasText = state.input.text.isNotEmpty()
+    BackHandler(hasText && !phone) {
+        input.requestFocus()
+        last = ""
+        pending = ""
+        state.reset()
+        state.input.clearText()
+    }
     val header = remember { FocusRequester() }
     val fieldTarget = Modifier.focusRequester(input).onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) false
         else when (event.key) {
             Key.DirectionUp -> header.requestFocus()
-            Key.DirectionRight -> { clearButton.requestFocus(); true }
+            Key.DirectionRight -> phoneButton.requestFocus()
             Key.DirectionDown -> when {
                 phone -> true
                 typed.isEmpty() && (state.history.isNotEmpty() || recommendations.isNotEmpty()) -> suggested.requestFocus()
@@ -161,11 +196,8 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Field("搜索影片名称", state.input, KeyboardType.Text,
                 (if (!restore) fieldTarget.focusRequester(initial) else fieldTarget).weight(1f), search = true)
-            ChipButton("清空", Modifier.width(132.dp).focusRequester(clearButton)) {
-                state.input.clearText()
-                input.requestFocus()
-            }
-            ChipButton("手机输入", Modifier.width(180.dp).focusRequester(phoneButton)) {
+            ChipButton(if (phone) "收起扫码" else "扫码输入", Modifier.focusRequester(phoneButton)
+                .focusProperties { left = input }, icon = { ScanIcon(it) }) {
                 phone = !phone
                 if (phone && remote.link.isBlank()) lanAddress()?.let { remote.start(it, search = true) }
                 else if (!phone && remote.searchOnly) remote.stop()
@@ -174,42 +206,75 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
         Column(Modifier.fillMaxWidth().padding(horizontal = 76.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (phone) PhoneSearch(remote)
             else if (typed.isBlank()) {
-                val recent = state.history.take(5)
-                val historyFocus = remember { List(5) { FocusRequester() } }
+                val recent = state.history
+                var lastHistory by remember { mutableStateOf(recent) }
+                if (recent.isNotEmpty()) SideEffect { lastHistory = recent }
+                // Keep the outgoing row drawable while its height collapses.
+                val displayed = recent.ifEmpty { lastHistory }
+                val fraction by animateFloatAsState(if (recent.isEmpty()) 0f else 1f,
+                    tween(240), label = "recent searches")
+                val historyFocus = remember(displayed.size) { List(displayed.size) { FocusRequester() } }
+                var historyIndex by remember(recent) { mutableIntStateOf(0) }
                 val posterFocus = remember { List(14) { FocusRequester() } }
-                if (recent.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Label("最近搜索",21,Muted)
-                        recent.forEachIndexed { index, name ->
-                            val cell = if (index == 0) Modifier.focusRequester(suggested) else Modifier
-                            ChipButton(name, cell.widthIn(max = 224.dp).focusRequester(historyFocus[index])
-                                .focusProperties {
-                                    up = input
-                                    if (recommendations.isNotEmpty()) down = posterFocus[minOf(index, recommendations.lastIndex)]
-                                }) {
+                val refresh = remember { FocusRequester() }
+                var highlighted by remember { mutableIntStateOf(-1) }
+                val fade = remember { Animatable(1f) }
+                Column {
+                    if (fraction > 0f && displayed.isNotEmpty()) {
+                        SearchHistory(state, displayed, fraction, historyFocus,
+                            if (recent.isEmpty()) null else suggested, input,
+                            downTarget = { index ->
+                                if (recommendations.isEmpty()) FocusRequester.Cancel
+                                else posterFocus[minOf(index % 7, recommendations.lastIndex)]
+                            }, onFocus = { historyIndex = it }) { name ->
+                            last = ""
+                            input.requestFocus()
+                            state.submit(name)
+                        }
+                    }
+                    val scope = rememberCoroutineScope()
+                    if (recommendations.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().height(50.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            ShelfTitle("热门推荐", 27)
+                            Box(Modifier.weight(1f).padding(horizontal = 24.dp),
+                                contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
+                                recommendations.getOrNull(highlighted)?.let { film -> FullSearchTitle(film) }
+                            }
+                            ChipButton("换一批", Modifier.focusRequester(refresh).focusProperties {
+                                up = phoneButton
+                                down = posterFocus[minOf(6, recommendations.lastIndex)]
+                            }, icon = { RefreshIcon(it) }) {
                                 last = ""
-                                input.requestFocus()
-                                state.submit(name)
+                                state.refreshRecommendations(catalog)
+                                scope.launch {
+                                    fade.snapTo(.4f)
+                                    fade.animateTo(1f, tween(180))
+                                }
                             }
                         }
-                        Spacer(Modifier.weight(1f))
-                        ChipButton("清空历史") { input.requestFocus(); state.clearHistory() }
                     }
                 }
-                if (recommendations.isNotEmpty()) Box(Modifier.height(50.dp),contentAlignment = androidx.compose.ui.Alignment.CenterStart) { ShelfTitle("热门推荐", 27) }
-                recommendations.take(if (recent.isEmpty()) 14 else 7).chunked(7).forEachIndexed { line, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
+                recommendations.chunked(7).forEachIndexed { line, row ->
+                    Row(Modifier.graphicsLayer { alpha = fade.value }, horizontalArrangement = Arrangement.spacedBy(19.dp)) {
                         row.forEachIndexed { col, item ->
                             val target = if (recent.isEmpty() && line + col == 0)
                                 Modifier.focusRequester(suggested) else Modifier
                             val index = line * 7 + col
-                            val tile = target.focusRequester(posterFocus[index]).focusProperties {
-                                if (line > 0) up = posterFocus[col]
-                                else up = if (recent.isNotEmpty()) historyFocus[minOf(col, recent.lastIndex)] else input
-                                if (recent.isEmpty() && index + 7 < recommendations.size) down = posterFocus[index + 7]
+                            val tile = target.focusRequester(posterFocus[index]).onFocusChanged {
+                                if (it.isFocused) highlighted = index
+                                else if (highlighted == index) highlighted = -1
+                            }.focusProperties {
+                                up = when {
+                                    line > 0 -> posterFocus[col]
+                                    index == minOf(6, recommendations.lastIndex) -> refresh
+                                    recent.isNotEmpty() -> historyFocus[historyIndex.coerceAtMost(recent.lastIndex)]
+                                    else -> input
+                                }
+                                if (col == row.lastIndex) right = refresh
+                                if (index + 7 < recommendations.size) down = posterFocus[index + 7]
                             }
-                            SearchCover(item, if (item.id == last) tile.focusRequester(initial) else tile) {
+                            SearchCover(item, if (item.id == last) tile.focusRequester(initial) else tile, recommendation = true) {
                                 last = item.id
                                 if (active) state.record(typed)
                                 open(item)
@@ -222,30 +287,42 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
             } else {
                 val failed = cards.isEmpty() && !result.loading &&
                     (result.error.isNotBlank() || (result.failures > 0 && result.sources.isEmpty()))
-                Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    ShelfTitle("搜索结果", 27)
-                    Spacer(Modifier.width(20.dp))
-                    Label("${cards.size} 部",21,Muted)
-                    Spacer(Modifier.weight(1f))
-                    when {
-                        result.loading -> Label("搜索中…",21,Mint)
-                        result.error.isNotEmpty() && !failed -> Label(result.error,21,Muted)
-                        cards.size > 14 -> Label("${currentPage * 14 + 1} – ${currentPage * 14 + visible.size} / ${cards.size}",20,Muted)
+                // Track the focused slot separately from the last opened result used for restoration.
+                var focusedSlot by remember { mutableIntStateOf(-1) }
+                val focusedFilm = visible.getOrNull(focusedSlot)
+                val placeholders = result.loading && visible.size < 14
+                val entrance = rememberCoverEntrance(typed, placeholders)
+                Box(Modifier.fillMaxWidth().height(50.dp)) {
+                    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        ShelfTitle("搜索结果", 27)
+                        if (result.error.isNotEmpty() && !failed) {
+                            Label(result.error, 21, Muted, modifier = Modifier.padding(start = 20.dp).widthIn(max = 350.dp))
+                        }
+                        Box(Modifier.weight(1f).padding(start = 20.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
+                            if (focusedFilm != null) FullSearchTitle(focusedFilm)
+                        }
                     }
+                    LoadingLine(result.loading, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).height(10.dp))
                 }
                 if (failed) LoadFailure("暂时无法获取搜索结果") {
                     Action("重新搜索") { input.requestFocus(); state.submit(typed) }
                 }
-                if (!failed && cards.isEmpty()) EmptyState(when {
-                    result.loading -> "正在查找「${typed.take(20)}」…"
-                    else -> "没有找到相关影片，试试其他关键词"
-                })
-                visible.chunked(7).forEachIndexed { line, row ->
+                if (!failed && !result.loading && cards.isEmpty()) EmptyState("没有找到相关影片，试试其他关键词")
+                repeat(if (placeholders) 2 else (visible.size + 6) / 7) { line ->
                     Row(horizontalArrangement = Arrangement.spacedBy(19.dp)) {
-                        row.forEachIndexed { column, item ->
-                            val focus = if (item.id == last) Modifier.focusRequester(initial) else Modifier
+                        repeat(7) cell@{ column ->
                             val slot = line * 7 + column
+                            val item = visible.getOrNull(slot)
+                            if (item == null) {
+                                if (placeholders) CoverPlaceholder(slot, Modifier.width(190.dp), entrance)
+                                return@cell
+                            }
+                            val focus = if (item.id == last) Modifier.focusRequester(initial) else Modifier
                             val target = focus.focusRequester(targets[slot])
+                                .onFocusChanged {
+                                    if (it.isFocused) focusedSlot = slot
+                                    else if (focusedSlot == slot) focusedSlot = -1
+                                }
                                 .gridNavigation(currentPage * 14 + slot, cards.size, 7) { next ->
                                     if (next / 14 == currentPage) targets[next % 14].requestFocus()
                                     else {
@@ -271,8 +348,31 @@ internal fun SearchPage(state: SearchState, catalog: Catalog, open: (Film) -> Un
 }
 
 @Composable
-private fun SearchCover(item: Film, modifier: Modifier, open: () -> Unit) {
+private fun FullSearchTitle(film: Film) {
+    key(film.id, film.name) {
+        Label(film.name, 21, bold = true, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+    }
+}
+
+@Composable
+private fun SearchCover(item: Film, modifier: Modifier, recommendation: Boolean = false, open: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Cover(item, focused, modifier.width(190.dp).onFocusChanged { focused = it.isFocused }
-        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = open), search = true)
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = open), search = true, recommendation = recommendation)
+}
+
+@Composable
+private fun ScanIcon(ink: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val u = size.width / 24
+        fun line(x: Int, y: Int, endX: Int, endY: Int) =
+            drawLine(ink, Offset(x*u, y*u), Offset(endX*u, endY*u), 2*u, StrokeCap.Round)
+        repeat(4) {
+            rotate(90f * it) {
+                line(3, 3, 8, 3)
+                line(3, 3, 3, 8)
+            }
+        }
+        line(5, 12, 19, 12)
+    }
 }

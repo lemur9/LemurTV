@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
@@ -15,16 +16,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 
 @Composable
-internal fun SettingRow(name: String, value: String = "", modifier: Modifier = Modifier,
-                        section: Boolean = false, current: Boolean = false, arrow: Boolean = true, onClick: () -> Unit) {
+internal fun SettingRow(
+    name: String, value: String = "", modifier: Modifier = Modifier,
+    section: Boolean = false, current: Boolean = false, opensEditor: Boolean = false,
+    confirmingLogout: Boolean = false, adjust: ((Int) -> Unit)? = null, onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     val ink = when {
+        confirmingLogout -> Color.White
         focused -> Night
         current -> Mint
         else -> Color.White
     }
-    Row(modifier.fillMaxWidth().height(if (section) 57.dp else 76.dp).onFocusChanged { focused = it.isFocused }
+    // Only rows that consume horizontal keys advertise them.
+    val controls = if (adjust == null) modifier else modifier.onPreviewKeyEvent { event ->
+        val delta = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onPreviewKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) adjust(delta)
+        true
+    }
+    Row(controls.fillMaxWidth().height(if (section) 57.dp else 76.dp).onFocusChanged { focused = it.isFocused }
         .clip(RoundedCornerShape(14.dp)).background(when {
+            confirmingLogout -> Color(0xffbd3441)
             focused -> Mint
             current -> Mint.copy(.1f)
             section -> Color.Transparent
@@ -32,12 +48,14 @@ internal fun SettingRow(name: String, value: String = "", modifier: Modifier = M
         }).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick).padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Label(name, 23, ink, focused || current, Modifier.weight(1f))
-        if (!section) {
-            Label(if (focused && !arrow) "‹   $value   ›" else value, 21, if (focused) Night else if (!arrow) Mint else Muted, modifier = Modifier.widthIn(max = if (arrow) 460.dp else 670.dp))
-            if (arrow) {
-                Spacer(Modifier.width(20.dp))
-                Label("›", 28, if (focused) Night else Muted)
-            }
+        if (!section && value.isNotBlank()) {
+            val text = if (focused && adjust != null) "‹   $value   ›" else value
+            Label(text, 21, if (focused) ink else if (opensEditor) Muted else Mint,
+                modifier = Modifier.widthIn(max = if (opensEditor) 460.dp else 670.dp))
+        }
+        if (opensEditor) {
+            Spacer(Modifier.width(20.dp))
+            Label("›", 28, if (focused) ink else Muted)
         }
     }
 }
@@ -50,7 +68,8 @@ internal fun SettingInput(label: String, state: TextFieldState, secret: Boolean,
         secret -> "已设置"
         else -> state.text.toString()
     }
-    SettingRow(label.substringBefore(" ·"), if (numeric && !label.contains("季")) "$value 秒" else value) { editing = true }
+    SettingRow(label.substringBefore(" ·"), if (numeric && !label.contains("季")) "$value 秒" else value,
+        opensEditor = true) { editing = true }
     if (editing) SettingEditor(label,state.text.toString(),secret,{ editing = false }, numeric, validate) { value ->
         changed(value)
     }

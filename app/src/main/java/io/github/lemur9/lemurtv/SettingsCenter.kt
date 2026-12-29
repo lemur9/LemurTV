@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.*
@@ -140,14 +139,9 @@ internal fun SettingsCenter(account: Account, search: SearchState, back: () -> U
                                     update(k,list[(i+delta+list.size)%list.size])
                                     message = ""
                                 }
-                                SettingRow(name,display(k,options.getValue(k),seconds),Modifier.onPreviewKeyEvent { e ->
-                                    if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) false
-                                    else {
-                                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0)
-                                            change(if(e.key == Key.DirectionLeft) -1 else 1)
-                                        true
-                                    }
-                                },arrow=false) { change(1) }
+                                SettingRow(name, display(k, options.getValue(k), seconds), adjust = ::change) {
+                                    change(1)
+                                }
                             } else SettingInput(name,fields.getValue(k),k in setOf("key","token","proxy"),defaults[k] ?: "未设置", numeric = k in ranges,
                                 validate = { input ->
                                     val address = input.trim().trimEnd('/')

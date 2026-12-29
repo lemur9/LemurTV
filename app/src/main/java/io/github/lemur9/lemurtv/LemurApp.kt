@@ -43,10 +43,39 @@ private fun Browse(account: Account, catalog: Catalog) {
     ), 0)
     val search = remember { SearchState(checkNotNull(account.searchService()), local, scope, account::sessionExpired) }
     val sync = account.sync ?: return
-    val library = sync.favorites.films
+    // Own the deadline above the page so opening details cannot cancel a deletion.
+    var pending by remember(sync) { mutableStateOf<HistoryBatch?>(null) }
+    var pendingFavorites by remember(sync) { mutableStateOf<HistoryBatch?>(null) }
+    val batch = pending
+    if (batch != null) LaunchedEffect(batch) {
+        kotlinx.coroutines.delay(batch.deadline - android.os.SystemClock.uptimeMillis())
+        if (pending === batch) {
+            val unchanged = batch.unchanged(sync.history.films)
+            if (unchanged.isNotEmpty()) sync.removeHistory(unchanged)
+            pending = null
+        }
+    }
+    val favoritesBatch = pendingFavorites
+    if (favoritesBatch != null) LaunchedEffect(favoritesBatch) {
+        kotlinx.coroutines.delay(favoritesBatch.deadline - android.os.SystemClock.uptimeMillis())
+        if (pendingFavorites === favoritesBatch) {
+            val removed = favoritesBatch.unchanged(sync.favorites.films)
+            if (removed.isNotEmpty()) sync.favorites.remove(removed)
+            pendingFavorites = null
+        }
+    }
+    val allFavorites = sync.favorites.films
+    val library = remember(allFavorites, favoritesBatch) {
+        val hidden = favoritesBatch?.films.orEmpty().map { it.libraryKey() }.toSet()
+        allFavorites.filterNot { it.libraryKey() in hidden }
+    }
     val savedKeys = remember(library) { library.map { it.libraryKey() }.toSet() }
     fun saved(item: Film) = item.libraryKey() in savedKeys
-    fun toggle(item: Film, source: Source? = null) = sync.toggle(item, source)
+    fun toggle(item: Film, source: Source? = null) {
+        if (favoritesBatch != null && favoritesBatch.films.any { it.libraryKey() == item.libraryKey() }) {
+            pendingFavorites = favoritesBatch.restoreFavorite(item)
+        } else sync.toggle(item, source)
+    }
     var page by rememberSaveable { mutableStateOf("首页") }
     var returnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var film by remember { mutableStateOf<Film?>(null) }
@@ -56,6 +85,7 @@ private fun Browse(account: Account, catalog: Catalog) {
         if (film != null) film = trail.removeLastOrNull()
         else {
             if (page == "搜索") {
+                search.leaveSearch()
                 search.reset()
                 search.input.edit { replace(0, length, "") }
                 holder.removeState("搜索")
@@ -122,9 +152,26 @@ private fun Browse(account: Account, catalog: Catalog) {
         }
     } else holder.SaveableStateProvider(page) {
         when (page) {
-            "首页" -> Home(catalog, returnTab, { returnTab = null }, account::retry, ::saved, { toggle(it) }, { page = it }, { film = it })
-            "我的", "全部记录" -> Profile(account, sync, page == "全部记录", library,
-                catalog.rows["继续观看"].orEmpty(), { page = it }, { film = it })
+            "首页", "我的", "全部记录" -> Box(Modifier.fillMaxSize()) {
+                val hidden = batch?.films.orEmpty()
+                val visible = remember(catalog, batch) { catalog.withoutPending(hidden) }
+                val hiddenFavorites = favoritesBatch?.films.orEmpty()
+                fun deadline() = android.os.SystemClock.uptimeMillis() + UndoMillis
+                val actions = RecentActions(::saved, { toggle(it) },
+                    unfavorite = { pendingFavorites = HistoryBatch(hiddenFavorites + it, deadline(), favorites = true) },
+                    remove = { pending = HistoryBatch(hidden + it, deadline()) })
+                val undo: (() -> Unit)? = if (batch == null) null else ({ pending = null })
+                if (page == "首页") {
+                    Home(visible, returnTab, { returnTab = null }, account::retry, ::saved, { toggle(it) },
+                        { page = it }, { film = it }, actions, undo)
+                    if (batch != null) HistoryUndo(batch)
+                } else {
+                    Profile(account, sync, page == "全部记录", library,
+                        visible.rows["继续观看"].orEmpty(), { page = it }, { film = it }, actions, batch, favoritesBatch) { history ->
+                        if (history) pending = null else pendingFavorites = null
+                    }
+                }
+            }
             "搜索" -> SearchPage(search, catalog, { film = it }) { tab ->
                 back()
                 if (tab != "首页") { returnTab = null; page = tab }

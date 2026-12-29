@@ -57,6 +57,7 @@ internal fun Detail(
     var retry by remember { mutableIntStateOf(0) }
     val fromSearch = retry == 0 && film.id.startsWith("search:") && search.query.isNotEmpty() &&
         search.results.sources.any { it.matches(film) }
+    var preferredLoading by remember(retry) { mutableStateOf((manual ?: original) != null) }
     LaunchedEffect(retry) {
         try {
             coroutineScope {
@@ -69,6 +70,7 @@ internal fun Detail(
                     catch (e: CancellationException) { throw e }
                     catch (e: Expired) { throw e }
                     catch (_: Exception) { /* Keep a later manual selection. */ }
+                    finally { preferredLoading = false }
                 }
                 if (!fromSearch) service.find(film.searchTitle).collect { result = it }
             }
@@ -99,14 +101,20 @@ internal fun Detail(
         android.util.Log.d("LemurMeta","matched=${value!=null} people=${value?.people?.size} related=${value?.related?.size}")
     }
     val info = credits
+    val cover = info?.poster ?: film.poster
+    var coverSettled by remember(cover) { mutableStateOf(cover.isNullOrBlank()) }
+    val showDetails = (metadataReady || !Tmdb.ready) && coverSettled
     val summary = info?.summary.orEmpty().ifBlank { selected?.description?.ifBlank { film.intro } ?: film.intro }
     val season = seasonTitle(film.name.withoutYear(film.year())).second ?: 1
     val episodeData by produceState<Map<Int,EpisodeInfo>>(emptyMap(),info?.ref,season,count>1) {
         if (info != null && season in info.seasons && count>1)
             value = metadata { Tmdb.episodes(info.ref,season) }.orEmpty()
     }
-    val failed = !current.loading && choices.isEmpty() && (current.failures > 0 || current.error.isNotBlank())
+    // The preferred source lookup can finish after the general search.
+    val loadingSources = current.loading || (preferredLoading && selected == null)
+    val failed = !loadingSources && choices.isEmpty() && (current.failures > 0 || current.error.isNotBlank())
     val sourceMessage = when {
+        !current.loading && loadingSources -> "正在获取原线路…"
         current.loading && current.total <= 0 -> "正在查找来源…"
         current.loading -> "查找中  ${current.done}/${current.total}"
         preferredKey != null && selected == null && choices.isNotEmpty() -> "原线路暂不可用，请手动选择"
@@ -155,9 +163,10 @@ internal fun Detail(
     }
     Box(Modifier.fillMaxSize()) {
         if (metadataReady || !Tmdb.artworkReady) {
-            val cover = info?.poster ?: film.poster
-            if (cover != null) Poster(cover, Modifier.fillMaxSize(), wide = true,
-                backdrop = info?.backdrop, detail = true)
+            if (!cover.isNullOrBlank()) key(cover) {
+                Poster(cover, Modifier.fillMaxSize(), wide = true, backdrop = info?.backdrop,
+                    detail = true, onSettled = { coverSettled = true })
+            }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 80.dp, vertical = 30.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -169,19 +178,32 @@ internal fun Detail(
                 intro = summary), detail = true)
             Spacer(Modifier.height(20.dp))
             Row(Modifier.offset(x = (-7).dp)) {
+                val waiting = count == 0 && loadingSources
                 val playLabel = when {
-                    failed -> "重新加载"
-                    count == 0 -> "查看来源"
+                    waiting -> "正在加载"
+                    count == 0 -> "重新加载"
                     progress.finished(chosen) -> "▶  重新播放"
                     progress.resume(chosen) > 0 -> "▶  继续播放"
                     count == 1 -> "▶  立即播放"
                     else -> "▶  播放第 $chosen 集"
                 }
-                Action(playLabel, Modifier.focusRequester(first).focusProperties { down = sourceButton }) {
-                    if (failed) reloadSources() else if (count == 0) panel = "播放来源" else play(chosen)
+                Action(playLabel, Modifier.width(232.dp).focusRequester(first).focusProperties {
+                    down = sourceButton
+                }, loading = waiting) {
+                    // Keep focus on the same button while loading. Never queue a click.
+                    when {
+                        count > 0 -> play(chosen)
+                        !loadingSources -> reloadSources()
+                        else -> Unit
+                    }
                 }
                 Action(if (saved) "★  已收藏" else "☆  收藏", Modifier.focusProperties { down = sourceButton }, onClick = { toggle(selected) })
-                if (info != null || summary.isNotBlank()) Action(if (info == null) "全片简介" else "影片资料", Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) { panel = "简介" }
+                if (showDetails && (info != null || summary.isNotBlank())) {
+                    Action(if (info == null) "全片简介" else "影片资料",
+                        Modifier.focusRequester(summaryButton).focusProperties { down = sourceButton }) {
+                        panel = "简介"
+                    }
+                }
             }
             Box(Modifier.height(78.dp).width(976.dp),contentAlignment=Alignment.CenterStart) {
                 info?.people?.takeIf { it.isNotEmpty() }?.let { people ->
@@ -287,7 +309,7 @@ internal fun Detail(
             }
         }
         if (panel == "播放来源") {
-            SourcePanel(choices, selected?.key, chosen, timing, ::closePanel, current.loading,
+            SourcePanel(choices, selected?.key, chosen, timing, ::closePanel, loadingSources,
                 sourceMessage, retry = ::reloadSources) { source ->
                 manual = source.key
                 direct = source

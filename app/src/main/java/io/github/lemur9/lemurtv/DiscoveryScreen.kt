@@ -26,8 +26,8 @@ private val coverShape = RoundedCornerShape(14.dp)
 private val titleWidths = listOf(.68f, .82f, .51f, .74f, .58f, .85f, .62f)
 
 @Composable
-private fun LoadingLine(visible: Boolean) {
-    Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
+internal fun LoadingLine(visible: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
         AnimatedVisibility(visible, enter = fadeIn(tween(160)), exit = fadeOut(tween(180))) {
             val progress = rememberInfiniteTransition(label = "loadingLine").animateFloat(
                 initialValue = -.25f, targetValue = 1f,
@@ -46,9 +46,26 @@ private fun LoadingLine(visible: Boolean) {
 }
 
 @Composable
-private fun CoverPlaceholder(index: Int, modifier: Modifier) {
+internal fun rememberCoverEntrance(query: Any, visible: Boolean): State<Float> {
+    val entrance = remember(query, visible) { Animatable(0f) }
+    LaunchedEffect(entrance) {
+        if (visible) {
+            val total = (COLUMNS - 1) * 50 + 260
+            entrance.animateTo(total.toFloat(), tween(total, easing = LinearEasing))
+        }
+    }
+    return entrance.asState()
+}
+
+@Composable
+internal fun CoverPlaceholder(index: Int, modifier: Modifier, entrance: State<Float>) {
     val row = index / COLUMNS
-    Column(modifier) {
+    Column(modifier.graphicsLayer {
+        val fraction = ((entrance.value - (index % COLUMNS) * 50) / 260f).coerceIn(0f, 1f)
+        val reveal = LinearOutSlowInEasing.transform(fraction)
+        alpha = reveal
+        translationY = 6.dp.toPx() * (1f - reveal)
+    }) {
         Box(Modifier.fillMaxWidth().height(coverHeight).clip(coverShape).drawWithCache {
             val base = Brush.linearGradient(listOf(Color(0xff19323a), Color(0xff101c27)))
             onDrawBehind {
@@ -63,11 +80,11 @@ private fun CoverPlaceholder(index: Int, modifier: Modifier) {
 }
 
 @Composable
-internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Boolean = false, discovery: Boolean = false) {
+internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Boolean = false, discovery: Boolean = false, recommendation: Boolean = false) {
     val zoom = animateFloatAsState(if (active) 1.035f else 1f, tween(135), label = "coverFocus")
     Column(modifier.graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }) {
         val shape = coverShape
-        Box(Modifier.fillMaxWidth().height(coverHeight).clip(shape)
+        Box(Modifier.fillMaxWidth().height(if (recommendation) 230.dp else coverHeight).clip(shape)
             .border(3.dp,if (active) Mint else Color.Transparent,shape)) {
             if (discovery && film.poster != null) {
                 Poster(film.poster, Modifier.fillMaxSize(), loadingLogo = false)
@@ -80,7 +97,7 @@ internal fun Cover(film: Film, active: Boolean, modifier: Modifier, search: Bool
         }
         Spacer(Modifier.height(7.dp))
         Label(film.name,23,if (active) Mint else Color.White,active)
-        if (search && film.resultHint.isNotBlank()) Label(film.resultHint,19,Muted)
+        if (search && !recommendation && film.resultHint.isNotBlank()) Label(film.resultHint,19,Muted)
     }
 }
 
@@ -215,14 +232,7 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
             val loading = state.error.isEmpty() && !state.end && (state.busy || state.films.isEmpty())
             val showPlaceholders = loading && state.films.size < (state.top + 2) * COLUMNS
             LoadingLine(loading)
-            // One clock for both rows. Focus changes do not restart the entrance.
-            val entrance = remember(q, showPlaceholders) { Animatable(0f) }
-            LaunchedEffect(entrance) {
-                if (showPlaceholders) {
-                    val total = (COLUMNS - 1) * 50 + 260
-                    entrance.animateTo(total.toFloat(), tween(total, easing = LinearEasing))
-                }
-            }
+            val entrance = rememberCoverEntrance(q, showPlaceholders)
             if (state.films.isEmpty() && !loading) {
                 if (state.error.isNotEmpty()) {
                     LoadFailure(if (state.error == "片单加载超时") state.error else if (q.calendar) "放送日程暂不可用" else "暂时无法加载片单") {
@@ -240,12 +250,7 @@ internal fun DiscoveryScreen(state: DiscoveryState, navigate: (String)->Unit, op
                         val index = line*COLUMNS+column
                         val film = state.films.getOrNull(index)
                         if (film == null && showPlaceholders) {
-                            CoverPlaceholder(index - state.top * COLUMNS, Modifier.weight(1f).graphicsLayer {
-                                val fraction = ((entrance.value - column * 50) / 260f).coerceIn(0f, 1f)
-                                val reveal = LinearOutSlowInEasing.transform(fraction)
-                                alpha = reveal
-                                translationY = 6.dp.toPx() * (1f - reveal)
-                            })
+                            CoverPlaceholder(index - state.top * COLUMNS, Modifier.weight(1f), entrance)
                         } else if (film == null) Spacer(Modifier.weight(1f))
                         else key(film.id) {
                             Cover(film,focused && state.row==2 && state.index==index,Modifier.weight(1f), discovery = true)
