@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.data
 
+import io.github.lemur9.lemurtv.diagnostic
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,7 +52,7 @@ internal class SiteTmdb(private val api: MoonApi) {
         val query = if (chart) mapOf("type" to type, "page" to params.getValue("page")) else args
         val data = api.get(EXTENSION, query + ("action" to action))
         if (action == "detail") {
-            android.util.Log.d("LemurMeta", "site detail imdb=${data.optJSONObject("external_ids")?.optString("imdb_id")?.startsWith("tt") == true}")
+            diagnostic { android.util.Log.d("LemurMeta", "site detail imdb=${data.optJSONObject("external_ids")?.optString("imdb_id")?.startsWith("tt") == true}") }
         }
         return data
     }

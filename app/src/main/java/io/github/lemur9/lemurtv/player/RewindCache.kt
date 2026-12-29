@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
@@ -50,7 +51,7 @@ internal class RewindCache(private val cache: SeekCache) {
         pending = false
         if (!list.hasEndTag) return
         attempts++
-        Log.d("LemurCache", "rewind start aheadMs=$ahead")
+        diagnostic { Log.d("LemurCache", "rewind start aheadMs=$ahead") }
         job = scope.launch {
             try {
                 val base = list.baseUri.toHttpUrlOrNull() ?: return@launch
@@ -77,11 +78,11 @@ internal class RewindCache(private val cache: SeekCache) {
                         }
                     } finally { input.close() }
                 }
-                Log.d("LemurCache", "rewindKB=${bytes / 1024}")
+                diagnostic { Log.d("LemurCache", "rewindKB=${bytes / 1024}") }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 ensureActive()
-                Log.d("LemurCache", "rewind unavailable ${e.javaClass.simpleName}")
+                diagnostic { Log.d("LemurCache", "rewind unavailable ${e.javaClass.simpleName}") }
                 delay(2000)
                 withContext(Dispatchers.Main.immediate) {
                     ensureActive()

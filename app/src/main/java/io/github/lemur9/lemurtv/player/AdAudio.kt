@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -34,11 +35,11 @@ internal class AdAudio(private val player: Player) : Runnable {
         if (lead <= 160 && volume == null) {
             volume = player.volume
             player.volume = 0f
-            Log.i("LemurAds", "mute leadMs=$lead")
+            diagnostic { Log.i("LemurAds", "mute leadMs=$lead") }
         }
         if (lead <= 0) {
             landing = true
-            Log.i("LemurAds", "jump $position->${range.last + 1}")
+            diagnostic { Log.i("LemurAds", "jump $position->${range.last + 1}") }
             player.seekTo(range.last + 1)
         }
         handler.postDelayed(this, (lead - 180).coerceIn(15L, 300L))
@@ -50,7 +51,7 @@ internal class AdAudio(private val player: Player) : Runnable {
         landing = false
         volume?.let {
             player.volume = it
-            Log.i("LemurAds", "restore at=${player.currentPosition}")
+            diagnostic { Log.i("LemurAds", "restore at=${player.currentPosition}") }
         }
         volume = null
     }

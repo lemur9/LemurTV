@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import io.github.lemur9.lemurtv.Services
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -228,7 +229,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
             startup = SystemClock.elapsedRealtime() - started
             PlaybackCosts.record(originalUrl, startup, 0)
         }
-        if (!rendered) Log.i("LemurCache", "firstFrameMs=${SystemClock.elapsedRealtime()-started} preload=${warmed && cache.readBytes > 0} diskKB=${cache.readBytes/1024}")
+        if (!rendered) diagnostic { Log.i("LemurCache", "firstFrameMs=${SystemClock.elapsedRealtime()-started} preload=${warmed && cache.readBytes > 0} diskKB=${cache.readBytes/1024}") }
         rendered = true
         events.firstFrame()
     }
@@ -246,7 +247,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         if (state == Player.STATE_READY && stalledAt != 0L) {
             val now = SystemClock.elapsedRealtime()
             recoveringUntil = now + 20000L
-            Log.i("LemurCache", "stall=$stalls waitMs=${now-stalledAt} aheadMs=${player.totalBufferedDuration}")
+            diagnostic { Log.i("LemurCache", "stall=$stalls waitMs=${now-stalledAt} aheadMs=${player.totalBufferedDuration}") }
             stalledAt = 0L
         }
         if (state == Player.STATE_READY && seeking) seekReady()
@@ -274,7 +275,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         }
         if (!retriedNetwork && transient && !trustFailure && player.currentMediaItem != null) {
             retriedNetwork = true
-            Log.i("LemurPlayback","network=${http ?: error.errorCode} retry same source")
+            diagnostic { Log.i("LemurPlayback","network=${http ?: error.errorCode} retry same source") }
             events.buffering(true)
             player.prepare()
             return
@@ -295,7 +296,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
         rewind.stop()
         nextEpisode.suspendWork()
         jumped = SystemClock.elapsedRealtime()
-        Log.d("LemurCache", "seek=${player.currentPosition}->$ms aheadTo=${player.bufferedPosition} diskKB=${cache.readBytes/1024}")
+        diagnostic { Log.d("LemurCache", "seek=${player.currentPosition}->$ms aheadTo=${player.bufferedPosition} diskKB=${cache.readBytes/1024}") }
         seeking = true
         adAudio.reset()
         val interval = ads?.nextAd(ms)
@@ -304,7 +305,7 @@ internal class Media3Engine(context: Context, private val events: VideoEngine.Ev
     }
     private fun seekReady() {
         seeking = false
-        Log.d("LemurCache", "readyMs=${SystemClock.elapsedRealtime()-jumped} diskKB=${cache.readBytes/1024}")
+        diagnostic { Log.d("LemurCache", "readyMs=${SystemClock.elapsedRealtime()-jumped} diskKB=${cache.readBytes/1024}") }
     }
     override fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     override fun release() {

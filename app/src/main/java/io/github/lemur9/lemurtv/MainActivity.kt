@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.load(applicationContext)
         Services.init(applicationContext)
         val account by viewModels<Account>()
         setContent { MaterialTheme { LemurApp(account) } }

@@ -74,6 +74,8 @@ internal fun ColumnScope.UpdateSettings() {
     SettingRow(updates.action) { updates.activate(activity) }
     SettingRow("自动下载新版本", if (updates.automatic) "开启 · 安装前确认" else "关闭",
         adjust = { updates.toggle() }) { updates.toggle() }
+    SettingRow("调试模式", if (Diagnostics.enabled) "开启 · 输出详细日志" else "关闭",
+        adjust = { Diagnostics.toggle(activity) }) { Diagnostics.toggle(activity) }
 }
 
 internal fun lanAddress() = runCatching {

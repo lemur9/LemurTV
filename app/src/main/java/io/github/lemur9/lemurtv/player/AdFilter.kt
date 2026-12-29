@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -100,7 +101,7 @@ internal class AdFilter(context: Context, private val policy: AdPolicy) : HlsPla
                 val probe = resumeProbe(list, hit?.second)
                 val drop = hit?.first.orEmpty()
                 if (closed) return@Parser original
-                Log.i("LemurAds", "open hit=${hit != null} known=${probe.count}/${list.groups.size} cuts=${drop.size} ms=${SystemClock.elapsedRealtime()-start}")
+                diagnostic { Log.i("LemurAds", "open hit=${hit != null} known=${probe.count}/${list.groups.size} cuts=${drop.size} ms=${SystemClock.elapsedRealtime()-start}") }
                 val filtered = if (drop.isEmpty()) original else
                     parser.parse(uri, list.render(drop).byteInputStream()) as HlsMediaPlaylist
                 val removed = drop.map(list.groups::get)
@@ -131,13 +132,13 @@ internal class AdFilter(context: Context, private val policy: AdPolicy) : HlsPla
             val first = probe.scan(opening, 3, 3500)
             if (first.isNotEmpty()) {
                 if (list.valid(existing + first)) save(probe, existing + first, false)
-                Log.i("LemurAds", "next verified=${first.size} ms=${SystemClock.elapsedRealtime()-start}")
+                diagnostic { Log.i("LemurAds", "next verified=${first.size} ms=${SystemClock.elapsedRealtime()-start}") }
             }
         }
         val remaining = (15000 - (SystemClock.elapsedRealtime()-start)).coerceAtLeast(1)
         val cuts = probe.scan(list.repeatedWindow() ?: list.groups.indices, 3, remaining)
         if (list.valid(existing + cuts)) save(probe, existing + cuts, probe.complete)
-        Log.i("LemurAds", "next known=${probe.count}/${list.groups.size} cuts=${cuts.size} complete=${probe.complete}")
+        diagnostic { Log.i("LemurAds", "next known=${probe.count}/${list.groups.size} cuts=${cuts.size} complete=${probe.complete}") }
     }
 
     fun pause() {
@@ -205,7 +206,7 @@ internal class AdFilter(context: Context, private val policy: AdPolicy) : HlsPla
                 }
                 val complete = probe.complete || (window != null && probe.verifiedWindow(window))
                 if (probe.count != before || complete || !applied.containsAll(cuts)) {
-                    Log.i("LemurAds", "known=${probe.count} verified groups=${confirmed.size} complete=$complete")
+                    diagnostic { Log.i("LemurAds", "known=${probe.count} verified groups=${confirmed.size} complete=$complete") }
                     save(probe, confirmed, complete)
                     applied = confirmed
                 }

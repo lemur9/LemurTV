@@ -22,7 +22,7 @@ internal suspend fun <T> metadata(block: suspend () -> T): T? = try {
     withTimeoutOrNull(14000) { block() }
 } catch (e:CancellationException) { throw e }
 catch (e:Exception) {
-    android.util.Log.d("LemurMeta","unavailable=${e.javaClass.simpleName}")
+    diagnostic { android.util.Log.d("LemurMeta","unavailable=${e.javaClass.simpleName}") }
     null
 }
 

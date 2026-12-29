@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.data
 
+import io.github.lemur9.lemurtv.diagnostic
 import io.github.lemur9.lemurtv.Film
 import io.github.lemur9.lemurtv.Services
 import io.github.lemur9.lemurtv.picture
@@ -124,7 +125,7 @@ internal class DiscoveryRepository(private val api: MoonApi) {
                         ?: throw ApiFailure("Bangumi 直连超时")
                 }
                 add {
-                    android.util.Log.i("LemurBrowse", "calendar fallback to login site")
+                    diagnostic { android.util.Log.i("LemurBrowse", "calendar fallback to login site") }
                     api.get("bangumi/calendar")
                 }
             } else if (root.isNotBlank()) add { Services.fetch(root, "calendar", emptyMap()) }

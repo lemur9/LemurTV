@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.data
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import androidx.compose.runtime.*
 import io.github.lemur9.lemurtv.Film
@@ -152,7 +153,7 @@ internal class CloudShelf(
             })
             if (path == "playrecords") {
                 val ledgers = remote.keys().asSequence().mapNotNull { remote.optJSONObject(it)?.optJSONObject(EPISODES) }.toList()
-                android.util.Log.d("LemurHistory", "remote ledgers=${ledgers.size} points=${ledgers.sumOf { it.length() }} cleared=${ledgers.sumOf { map -> map.keys().asSequence().count { map.optJSONObject(it)?.optLong("time") == 0L } }}")
+                diagnostic { android.util.Log.d("LemurHistory", "remote ledgers=${ledgers.size} points=${ledgers.sumOf { it.length() }} cleared=${ledgers.sumOf { map -> map.keys().asSequence().count { map.optJSONObject(it)?.optLong("time") == 0L } }}") }
             }
             lastRead = android.os.SystemClock.elapsedRealtime()
             val snapshot = cache.edit().clear()

@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.graphics.Paint
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,7 +75,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         track.notice = track.status
         try {
             raw = withContext(Dispatchers.Default) { track.load(manual) }
-            android.util.Log.i("LemurPlayback", "comments=${raw.size} colored=${raw.count { it.color != -1 }} episode=$episode")
+            diagnostic { android.util.Log.i("LemurPlayback", "comments=${raw.size} colored=${raw.count { it.color != -1 }} episode=$episode") }
             track.notice = if (raw.isEmpty()) "暂无弹幕" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -110,7 +111,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        android.util.Log.d("LemurPlayback", "comments preload skipped")
+                        diagnostic { android.util.Log.d("LemurPlayback", "comments preload skipped") }
                     }
                 }
             }

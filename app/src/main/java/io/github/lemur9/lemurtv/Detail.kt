@@ -98,7 +98,7 @@ internal fun Detail(
     val credits by produceState<Credits?>(null,film) {
         value = metadata { Tmdb.details(film) }
         metadataReady = true
-        android.util.Log.d("LemurMeta","matched=${value!=null} people=${value?.people?.size} related=${value?.related?.size}")
+        diagnostic { android.util.Log.d("LemurMeta","matched=${value!=null} people=${value?.people?.size} related=${value?.related?.size}") }
     }
     val info = credits
     val cover = info?.poster ?: film.poster

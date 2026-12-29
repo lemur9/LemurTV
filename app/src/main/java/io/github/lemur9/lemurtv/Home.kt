@@ -170,7 +170,7 @@ internal fun Home(
             land()
         } else if (!initial.requestFocus()) resume.requestFocus()
         withFrameNanos { }
-        android.util.Log.i("LemurHome","home frame")
+        diagnostic { android.util.Log.i("LemurHome","home frame") }
         expanded = true
     }
     LaunchedEffect(available) {

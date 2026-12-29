@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import androidx.media3.container.NalUnitUtil
 import kotlinx.coroutines.*
 import okhttp3.*
@@ -42,7 +43,7 @@ internal class AdProbe(val list: AdPlaylist, private val client: OkHttpClient, p
     private val session = System.identityHashCode(this)
     private fun trace(event: String, group: Int) {
         if (preload && android.util.Log.isLoggable("LemurProbe", android.util.Log.VERBOSE)) {
-            android.util.Log.v("LemurProbe", "session=$session $event=$group known=$count")
+            diagnostic { android.util.Log.v("LemurProbe", "session=$session $event=$group known=$count") }
         }
     }
     val count get() = heads.size

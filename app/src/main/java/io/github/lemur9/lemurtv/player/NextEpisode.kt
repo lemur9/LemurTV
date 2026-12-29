@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.C
@@ -55,7 +56,7 @@ internal class NextEpisode(private val cache: SeekCache) {
                 delay(350)
                 var probe = resumeProbe
                 if (factory != null) {
-                    Log.d("LemurNext", "start aheadMs=$ahead")
+                    diagnostic { Log.d("LemurNext", "start aheadMs=$ahead") }
                     var manifest: Pair<HttpUrl, String>? = null
                     val bytes = withTimeoutOrNull(45000) {
                         fill(target, factory, resumeMs) { base, text -> manifest = base to text }
@@ -69,9 +70,9 @@ internal class NextEpisode(private val cache: SeekCache) {
                         mediaReady = true
                         pendingProbe = probe
                     }
-                    Log.i("LemurNext", "prefetchedKB=${bytes / 1024}")
+                    diagnostic { Log.i("LemurNext", "prefetchedKB=${bytes / 1024}") }
                 } else {
-                    Log.d("LemurNext", "resume probe known=${probe?.count}")
+                    diagnostic { Log.d("LemurNext", "resume probe known=${probe?.count}") }
                 }
                 if (filter != null && probe != null) {
                     filter.prefetch(probe)
@@ -86,7 +87,7 @@ internal class NextEpisode(private val cache: SeekCache) {
                 withContext(Dispatchers.Main.immediate) {
                     failures++
                     retryAfter = android.os.SystemClock.elapsedRealtime() + failures * 3000L
-                    Log.d("LemurNext", "unavailable=${e.javaClass.simpleName} cause=${e.cause?.javaClass?.simpleName}")
+                    diagnostic { Log.d("LemurNext", "unavailable=${e.javaClass.simpleName} cause=${e.cause?.javaClass?.simpleName}") }
                 }
             }
         }
@@ -122,7 +123,7 @@ internal class NextEpisode(private val cache: SeekCache) {
         val limit = 16L * 1024 * 1024
         val startUs = if (resumeMs in 1 until list.durationUs / 1000) resumeMs * 1000 else 0L
         val firstIndex = list.segments.indexOfLast { it.relativeStartTimeUs <= startUs }.coerceAtLeast(0)
-        Log.d("LemurNext", "startSegment=$firstIndex resumeMs=$resumeMs")
+        diagnostic { Log.d("LemurNext", "startSegment=$firstIndex resumeMs=$resumeMs") }
         val media = list.segments.drop(firstIndex).take(7).takeWhile { it.relativeStartTimeUs < startUs + 20_000_000 }
         val init = media.firstOrNull()?.initializationSegment
         for (part in listOfNotNull(init) + media) {
@@ -142,7 +143,7 @@ internal class NextEpisode(private val cache: SeekCache) {
                     bytes += count
                 }
             } finally { input.close() }
-            Log.d("LemurNext", "warmKB=${bytes/1024}")
+            diagnostic { Log.d("LemurNext", "warmKB=${bytes/1024}") }
         }
         return bytes
     }

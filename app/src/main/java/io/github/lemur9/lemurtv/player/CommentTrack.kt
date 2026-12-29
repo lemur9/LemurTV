@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import androidx.compose.runtime.*
 import io.github.lemur9.lemurtv.Services
@@ -70,7 +71,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         .optJSONObject("bangumi")?.entries("episodes").orEmpty().filter { it.optLong("episodeId")>0 }
     private suspend fun query(name: String, key: String, value: String, path: String): JSONObject {
         val args = mapOf(key to value)
-        android.util.Log.d("LemurPlayback", "comments request $name")
+        diagnostic { android.util.Log.d("LemurPlayback", "comments request $name") }
         if (root.isBlank()) throw ApiFailure("未设置弹幕地址")
         return if (!independent) {
             if (root == api.server) try {
@@ -113,11 +114,11 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
                 lines(matchedId, cacheOnly = age > 86_400_000L)
             } catch (e: ApiFailure) {
                 if (!e.canRematch()) throw e
-                android.util.Log.i("LemurPlayback", "refresh expired comment match")
+                diagnostic { android.util.Log.i("LemurPlayback", "refresh expired comment match") }
                 emptyList()
             }
             if (cached.isNotEmpty()) {
-                android.util.Log.i("LemurPlayback", "comments match reused")
+                diagnostic { android.util.Log.i("LemurPlayback", "comments match reused") }
                 return cached
             }
             matches.edit().remove(autoKey).remove(autoTime).apply()
@@ -162,7 +163,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         if (saved > 0 && seriesAge in 0L..COMMENT_TTL) {
             val result = trySeries(saved)
             if (result.isNotEmpty()) {
-                android.util.Log.i("LemurPlayback", "comments series reused")
+                diagnostic { android.util.Log.i("LemurPlayback", "comments series reused") }
                 return result
             }
             matches.edit().remove(series).apply()
@@ -194,7 +195,7 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
     suspend fun preloadNext() {
         val next = CommentTrack(api, source, number + 1, prefs, context)
         val result = next.load(next.selected)
-        android.util.Log.d("LemurPlayback", "comments preloaded episode=${next.number} count=${result.size}")
+        diagnostic { android.util.Log.d("LemurPlayback", "comments preloaded episode=${next.number} count=${result.size}") }
     }
 
     private suspend fun lines(eid: Long, cacheOnly: Boolean = false): List<Line> {
@@ -202,14 +203,14 @@ internal class CommentTrack(val api:MoonApi,val source:Source,val number:Int,
         commentCache.get(tag)?.let { return it }
         val file = commentDigest("$autoKey:$eid")
         withContext(commentIO) { disk(context).read(file) }?.let {
-            android.util.Log.i("LemurPlayback", "comments disk hit")
+            diagnostic { android.util.Log.i("LemurPlayback", "comments disk hit") }
             commentCache.put(tag, it)
             return it
         }
         if (cacheOnly) return emptyList()
         val raw = query("comment","episodeId","$eid","comment/$eid").entries("comments")
         if (raw.isEmpty()) {
-            android.util.Log.d("LemurPlayback", "comments empty response episode=$number")
+            diagnostic { android.util.Log.d("LemurPlayback", "comments empty response episode=$number") }
             return emptyList()
         }
         return raw.mapNotNull {

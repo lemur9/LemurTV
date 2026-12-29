@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.data
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import io.github.lemur9.lemurtv.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -75,7 +76,7 @@ internal class HomeCache(context: Context) {
             if (fresh(data.getLong("at"))) DiscoveryPage(decode(data.getJSONArray("films")), data.getInt("count")) else null
         }.getOrNull()
         if (cached != null && version == generation) {
-            android.util.Log.d("LemurBrowse", "cache hit offset=$offset")
+            diagnostic { android.util.Log.d("LemurBrowse", "cache hit offset=$offset") }
             return cached
         }
         val result = fetch()

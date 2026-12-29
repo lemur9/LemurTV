@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -49,7 +50,7 @@ internal class SeekPreview(private val commit: (Long) -> Unit) {
 
     fun finish() {
         val value = target ?: return
-        android.util.Log.d("LemurSeek", "events=$count delta=${value-origin}")
+        diagnostic { android.util.Log.d("LemurSeek", "events=$count delta=${value-origin}") }
         cancel()
         if (value != origin) commit(value)
     }

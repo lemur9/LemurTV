@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.*
@@ -234,7 +235,7 @@ internal class Playback(
             rendered = true
             switching = false
             changed(source, episode)
-            Log.i("LemurPlayback", "${engine.name} ready episode=$episode position=${engine.currentPosition} duration=${engine.duration}")
+            diagnostic { Log.i("LemurPlayback", "${engine.name} ready episode=$episode position=${engine.currentPosition} duration=${engine.duration}") }
         }
     }
 

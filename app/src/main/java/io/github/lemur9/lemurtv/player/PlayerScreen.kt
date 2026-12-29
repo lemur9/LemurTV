@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.view.KeyEvent as K
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -123,7 +124,7 @@ internal fun PlayerScreen(
         }
     }
     fun handleBack(now: Long) {
-        android.util.Log.d("LemurBack","time=$now visible=${p.visible} panel=${p.panel} last=$exitStarted")
+        diagnostic { android.util.Log.d("LemurBack","time=$now visible=${p.visible} panel=${p.panel} last=$exitStarted") }
         when {
             p.panel == "片头片尾" -> if (controls.editing) controls.finishEdit() else open("更多")
             p.panel == "弹幕" && comments?.preview == true -> comments.preview = false
@@ -260,7 +261,7 @@ internal fun PlayerScreen(
             BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
         }
         val exitHint = exitStarted >= 0L
-        LaunchedEffect(exitHint) { android.util.Log.d("LemurBack", "hint=$exitHint") }
+        LaunchedEffect(exitHint) { diagnostic { android.util.Log.d("LemurBack", "hint=$exitHint") } }
         if (exitHint || (!p.loading && message.isEmpty() && hint.isNotEmpty() && p.panel.isEmpty())) {
             Label(if (exitHint) "再按一次返回键退出播放" else hint, 21, modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (p.visible) 245.dp else 68.dp)

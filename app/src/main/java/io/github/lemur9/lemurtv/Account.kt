@@ -146,12 +146,12 @@ internal class Account(app: Application) : AndroidViewModel(app) {
                 catalog = updated
                 busy = false
                 if (first) {
-                    android.util.Log.i("LemurHome","first data=${android.os.SystemClock.elapsedRealtime()-started}ms cached=${cached.isNotEmpty()}")
+                    diagnostic { android.util.Log.i("LemurHome","first data=${android.os.SystemClock.elapsedRealtime()-started}ms cached=${cached.isNotEmpty()}") }
                     first = false
                 }
             }
         }
-        android.util.Log.i("LemurHome","finished=${android.os.SystemClock.elapsedRealtime()-started}ms rows=${fresh.size}")
+        diagnostic { android.util.Log.i("LemurHome","finished=${android.os.SystemClock.elapsedRealtime()-started}ms rows=${fresh.size}") }
         if (first) catalog = Catalog(emptyMap(), HomeRepository(client).charts().keys.toList())
         recoveryPending = catalog?.missing?.isNotEmpty() == true
         if (fresh.keys.any { it != "继续观看" }) withContext(Dispatchers.IO) {

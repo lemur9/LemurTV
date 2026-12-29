@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.os.SystemClock
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
@@ -126,7 +127,7 @@ private suspend fun sample(url: HttpUrl, key: SegmentKey?, needHeight: Boolean):
     val latency = SystemClock.elapsedRealtime() - started
     val source = response.body.source()
     if (!source.request(7)) {
-        Log.d("LemurRoute", "short body http=${response.code} bytes=${source.buffer.size}")
+        diagnostic { Log.d("LemurRoute", "short body http=${response.code} bytes=${source.buffer.size}") }
         throw java.io.EOFException()
     }
     val prefix = source.peek().readUtf8(7)
@@ -193,7 +194,7 @@ private suspend fun measure(raw: String): Measurement {
                 sample(target, key, height == null)
             } ?: throw java.net.SocketTimeoutException()
         } catch (error: StatusError) {
-            Log.d("LemurRoute", "$stage HTTP ${error.code}")
+            diagnostic { Log.d("LemurRoute", "$stage HTTP ${error.code}") }
             return Measurement(failure = when (error.code) {
                 404 -> "${stage}未找到"
                 401, 403 -> "${stage}访问受限"
@@ -214,7 +215,7 @@ private suspend fun measure(raw: String): Measurement {
             val encryption = key
             if (height == null && encryption != null && result.encrypted != null) {
                 height = encryptedHeight(encryption, result.encrypted)
-                Log.d("LemurRoute", "HLS encrypted sample height=$height")
+                diagnostic { Log.d("LemurRoute", "HLS encrypted sample height=$height") }
             }
             return Measurement(Metrics(height, result.speed, requireNotNull(latency), estimated))
         }
@@ -320,11 +321,11 @@ internal class SourceTiming {
             }
             currentCoroutineContext().ensureActive()
             if (attempt == 0 && measurement.retryable) {
-                Log.d("LemurRoute", "retry scheduled: ${measurement.failure}")
+                diagnostic { Log.d("LemurRoute", "retry scheduled: ${measurement.failure}") }
                 return@repeat
             }
             times[raw] = measurement
-            Log.i("LemurRoute", measurement.metrics?.let { "height=${it.height}" } ?: measurement.failure)
+            diagnostic { Log.i("LemurRoute", measurement.metrics?.let { "height=${it.height}" } ?: measurement.failure) }
             return
         }
     }

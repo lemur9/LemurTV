@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import io.github.lemur9.lemurtv.Services
@@ -156,7 +157,7 @@ internal class SkipRanges(private val prefs: SharedPreferences, private val key:
         p.position=target.end
         p.engine.seekTo(p.position)
         p.notice="已跳过${target.name}"
-        android.util.Log.i("LemurPlayback","skip ${target.name} $now -> ${target.end}")
+        diagnostic { android.util.Log.i("LemurPlayback","skip ${target.name} $now -> ${target.end}") }
     }
     suspend fun lookup(source:Source,number:Int) {
         if (Services["intro"]!="开启") return
@@ -165,10 +166,10 @@ internal class SkipRanges(private val prefs: SharedPreferences, private val key:
         status="正在识别…"
         try {
             online=detect(source,number)
-            android.util.Log.d("LemurRanges","episode=$number matched=${online.size}")
+            diagnostic { android.util.Log.d("LemurRanges","episode=$number matched=${online.size}") }
             status=if (online.isEmpty()) "未识别到区间" else "在线识别 · ${online.size} 段"
         } catch (e:CancellationException) { throw e }
-        catch (e:Exception) { android.util.Log.d("LemurRanges","failed=${e.javaClass.simpleName}"); status="识别失败" }
+        catch (e:Exception) { diagnostic { android.util.Log.d("LemurRanges","failed=${e.javaClass.simpleName}") }; status="识别失败" }
     }
 }
 

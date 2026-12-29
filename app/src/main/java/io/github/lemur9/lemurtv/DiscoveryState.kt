@@ -91,7 +91,7 @@ internal class DiscoveryState(channel: String, api: MoonApi, private val cache: 
                 temporaryFailure = false
                 val known = films.mapTo(hashSetOf()) { it.id }
                 val extra = batch.films.filter { it.id !in known }
-                android.util.Log.i("LemurBrowse", "${filter.channel}/${filter.section}/${filter.quick} filters=${filter.filters} start=$start raw=${batch.count} added=${extra.size}")
+                diagnostic { android.util.Log.i("LemurBrowse", "${filter.channel}/${filter.section}/${filter.quick} filters=${filter.filters} start=$start raw=${batch.count} added=${extra.size}") }
                 start += WINDOW
                 films = films + extra
                 end = filter.calendar || batch.count == 0

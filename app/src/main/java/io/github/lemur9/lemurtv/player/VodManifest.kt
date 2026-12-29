@@ -1,5 +1,6 @@
 package io.github.lemur9.lemurtv.player
 
+import io.github.lemur9.lemurtv.diagnostic
 import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
@@ -24,7 +25,7 @@ internal object VodManifest : Interceptor {
                 .any { req.header(it) != null }) return chain.proceed(req)
         recent.get(url)?.let { entry ->
             if (SystemClock.elapsedRealtime() < entry.until) {
-                Log.i("LemurCache", "vod manifest reused")
+                diagnostic { Log.i("LemurCache", "vod manifest reused") }
                 return Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK").body(entry.bytes.toResponseBody(entry.type)).build()
             }
