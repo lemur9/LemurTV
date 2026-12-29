@@ -14,10 +14,10 @@ test -s "docs/RELEASE-${version#v}.md"
 git grep -Fq "versionName = \"${version#v}\"" -- app/build.gradle.kts
 base=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^)
 python3 tools/privacy-check.py --history "$base..$head"
-tools/prepare-release.sh --include-debug :app:lintDebug :app:lintRelease "$@"
-out="build/releases/$version-both"
+tools/prepare-release.sh :app:testDebugUnitTest :app:lintRelease "$@"
+out="build/releases/$version"
 (cd "$out" && sha256sum -c SHA256SUMS.txt)
-files=("$out/LemurTV-$version-arm.apk" "$out/LemurTV-$version-arm-debug.apk" "$out/SHA256SUMS.txt")
+files=("$out/LemurTV-$version-arm.apk" "$out/SHA256SUMS.txt")
 for file in "${files[@]}"; do test -s "$file"; done
 [[ $publish == yes ]] || exit 0
 [[ $(git rev-parse HEAD) == "$head" && -z $(git status --porcelain) ]]

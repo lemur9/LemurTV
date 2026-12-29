@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
@@ -111,6 +112,12 @@ internal fun SettingsCenter(account: Account, search: SearchState, back: () -> U
                 Column(Modifier.weight(1f).fillMaxHeight().background(Color(0xff101b24),RoundedCornerShape(22.dp))
                     .padding(32.dp).then(if (bottomActions) Modifier else Modifier.verticalScroll(rememberScrollState()))
                     .focusRequester(content)
+                    .onKeyEvent { event ->
+                        if (event.key != Key.DirectionLeft) false else {
+                            if (event.type == KeyEventType.KeyDown) menus.getValue(page).requestFocus()
+                            true
+                        }
+                    }
                     .onFocusChanged { inside = it.hasFocus }.focusGroup(),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

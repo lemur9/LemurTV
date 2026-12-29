@@ -15,13 +15,13 @@
 
 ## 从主分支发布
 
-准备 JDK、Android SDK、Python 3、GitHub CLI、sha256sum、正式版与原调试版签名。先增加 versionCode 和 versionName，编写 docs/RELEASE-X.Y.Z.md，检查差异并提交到 main。签名配置保存在仓库外。
+准备 JDK、Android SDK、Python 3、GitHub CLI、sha256sum、正式版签名。先增加 versionCode 和 versionName，编写 docs/RELEASE-X.Y.Z.md，检查差异并提交到 main。签名配置保存在仓库外。
 
 ```sh
 tools/publish.sh vX.Y.Z -PreleaseSigningFile=/path/to/key.properties
 ```
 
-默认只检查和构建。与上一版分别比对签名后推送主分支。确认两个安装包都应公开时再执行以下命令。
+默认只检查和构建。与上一版比对签名后推送主分支。确认发布正式版时再执行以下命令。
 
 ```sh
 tools/publish.sh vX.Y.Z --publish -PreleaseSigningFile=/path/to/key.properties
