@@ -6,6 +6,9 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,34 +35,51 @@ internal fun CommentPicker(track:CommentTrack, close:()->Unit, matched:()->Unit)
     fun back() { if (id==0L) close() else { id=0; rows=emptyList(); first.requestFocus() } }
     Dialog(onDismissRequest=::back,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         CompositionLocalProvider(LocalDensity provides density) {
-            Column(Modifier.width(1200.dp).height(800.dp).background(Night).padding(46.dp),
-                verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                Label("手动匹配弹幕 · 第 ${track.number} 集",32,Mint,true)
-                Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    Box(Modifier.weight(1f)) { Field("输入片名",word,KeyboardType.Text) }
-                    Action("搜索",Modifier.focusRequester(first)) {
-                        keyword=word.text.toString().trim()
-                        id=0
-                        rows=emptyList()
-                        retry++
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                Column(Modifier.width(700.dp).fillMaxHeight().background(Night.copy(.98f)).padding(34.dp),
+                    verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Label(if (id == 0L) "选择作品" else "选择集数", 32, bold = true, modifier = Modifier.weight(1f))
+                        Label("正在播放 · 第 ${track.number} 集", 19, Muted)
                     }
-                }
-                Label(message,21,Muted)
-                LazyColumn(state=scroll,modifier=Modifier.weight(1f)) {
-                    items(rows) { row ->
-                        val name=row.optString(if (id==0L) "animeTitle" else "episodeTitle")
-                        Action(name,Modifier.fillMaxWidth(),compact=true) {
-                            if (id==0L) {
-                                first.requestFocus()
-                                id=row.optLong("animeId")
-                                title=name
-                                rows=emptyList()
-                            } else {
-                                track.choose(row.optLong("episodeId"),"$title · $name")
-                                matched()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.weight(1f)) { Field("输入片名",word,KeyboardType.Text, search = true) }
+                        Action("搜索",Modifier.focusRequester(first), compact = true, keycap = true) {
+                            keyword=word.text.toString().trim()
+                            id=0
+                            rows=emptyList()
+                            retry++
+                        }
+                    }
+                    Label(message, 19, Muted, modifier = Modifier.padding(horizontal = 8.dp))
+                    LazyColumn(state=scroll,modifier=Modifier.weight(1f)) {
+                        items(rows) { row ->
+                            val name=row.optString(if (id==0L) "animeTitle" else "episodeTitle")
+                            var focused by remember { mutableStateOf(false) }
+                            val selected = id != 0L && row.optLong("episodeId") == track.selected
+                            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                .background(if (focused) Mint else Color.White.copy(.055f), RoundedCornerShape(11.dp))
+                                .onFocusChanged { focused = it.isFocused }
+                                .clickable {
+                                    if (id==0L) {
+                                        first.requestFocus()
+                                        id=row.optLong("animeId")
+                                        title=name
+                                        rows=emptyList()
+                                    } else {
+                                        track.choose(row.optLong("episodeId"),"$title · $name")
+                                        matched()
+                                    }
+                                }.height(58.dp).padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Label(name, 21, if (focused) Night else if (selected) Mint else Color.White,
+                                    focused, Modifier.weight(1f))
+                                Label(if (selected) "当前" else if (id == 0L) "选集" else "匹配",
+                                    17, if (focused) Night else Muted, modifier = Modifier.padding(start = 14.dp))
                             }
                         }
                     }
+                    Label(if (id == 0L) "返回键回到弹幕设置" else "返回键重新选择作品", 17, Muted)
                 }
             }
             LaunchedEffect(Unit) { first.requestFocus() }

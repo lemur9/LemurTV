@@ -50,7 +50,6 @@ internal fun PlayerScreen(
     val prefs = remember { context.getSharedPreferences("comments",0) }
     var show by remember { mutableStateOf(prefs.getBoolean("enabled",false)) }
     val style = remember(prefs) { CommentStyle(prefs) }
-    var editingWords by remember { mutableStateOf(false) }
     var exitStarted by remember(p.source.key,p.episode) { mutableLongStateOf(-1L) }
     LaunchedEffect(exitStarted) {
         if (exitStarted >= 0) {
@@ -64,8 +63,8 @@ internal fun PlayerScreen(
     DisposableEffect(controls) {
         onDispose { controls.flush() }
     }
-    val track=remember(api,p.source.key,p.episode) { api?.takeIf { Services.comments(it.server).isNotBlank() }?.let { CommentTrack(it,p.source,p.episode,prefs) } }
-    val comments = remember(track) { track?.let { CommentControls(style, it) } }
+    val track=remember(api,p.source.key,p.episode) { api?.takeIf { Services.comments(it.server).isNotBlank() }?.let { CommentTrack(it,p.source,p.episode,prefs,context.applicationContext) } }
+    val comments = remember(track) { track?.let { CommentControls(style, it) { show } } }
     DisposableEffect(comments, p.panel) {
         onDispose { comments?.flush() }
     }
@@ -106,7 +105,7 @@ internal fun PlayerScreen(
                 1 -> { p.panel=""; p.stats = !p.stats }
                 2 -> { p.panel=""; p.switchEngine() }
             }
-            "弹幕" -> comments?.press(show, ::enable, { picking = true }, { editingWords = true })
+            "弹幕" -> comments?.press(show, ::enable) { picking = true }
             "选集" -> p.switchEpisode(cursor + 1)
             "倍速" -> {
                 p.speed = speeds[cursor]
@@ -144,7 +143,7 @@ internal fun PlayerScreen(
         }
     }
     fun input(event: K): Boolean {
-        if (event.keyCode == K.KEYCODE_BACK && !picking && !editingWords) {
+        if (event.keyCode == K.KEYCODE_BACK && !picking) {
             if (event.action == K.ACTION_UP && !event.isCanceled) handleBack(event.eventTime)
             return true
         }
@@ -251,14 +250,11 @@ internal fun PlayerScreen(
             enable(true)
         }
         if (p.visible && p.panel.isEmpty()) PlaybackBar(p, commands, seeking, show && track != null)
-        if (editingWords) {
-            CommentWords(style) { editingWords = false }
-        }
         val message = p.error
         val hint = p.notice
         CommentNotice(
             if (show && message.isEmpty() && p.panel.isEmpty()) track?.notice.orEmpty() else "",
-            Modifier.align(Alignment.TopEnd).padding(top = 116.dp)
+            Modifier.align(Alignment.TopEnd).padding(top = 116.dp, end = 48.dp)
         )
         if (p.loading && message.isEmpty() && p.panel.isEmpty() && !p.visible) {
             BufferIndicator(Modifier.align(Alignment.BottomStart).padding(start = 74.dp, bottom = 64.dp))
@@ -291,7 +287,7 @@ internal fun PlayerScreen(
                 } else if (p.episode in 1..source.urls.size) p.switchSource(source)
             }
         } else if (p.panel == "弹幕" && comments != null) {
-            CommentPanel(comments, show)
+            if (!picking) CommentPanel(comments, show)
         } else if (items.isNotEmpty()) {
             val scroll = rememberLazyListState()
             LaunchedEffect(cursor) { scroll.scrollToItem((cursor - 3).coerceAtLeast(0)) }

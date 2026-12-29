@@ -39,6 +39,7 @@ internal class MoonApi(address: String, private val store: SessionStore, restore
     val tmdb = SiteTmdb(this)
     private val refresh = Mutex()
     @Volatile private var session = restored
+    internal val commentAccount get() = session?.account.orEmpty()
     private val client = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(16, TimeUnit.SECONDS).build()

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
+import io.github.lemur9.lemurtv.Services
 import io.github.lemur9.lemurtv.data.*
 import kotlinx.coroutines.*
 
@@ -27,7 +28,7 @@ private fun List<Line>.firstVisible(start: Long): Int {
 }
 
 private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: String,
-                    words: String, avoid: Boolean, width: Int): List<Line> {
+                    avoid: Boolean, width: Int): List<Line> {
     val free = LongArray(lanes)
     val last=LongArray(lanes) { -30000L }
     val interval=travel * when (density) {
@@ -35,12 +36,10 @@ private suspend fun arrange(raw: List<Line>, lanes: Int, travel: Long, density: 
         "稀疏" -> 900L
         else -> 480L
     }
-    val blocked=words.split(',', '，').map { it.trim() }.filter { it.isNotBlank() }
     val ctx = currentCoroutineContext()
     return raw.mapNotNull { line ->
         val (t,s) = line
         ctx.ensureActive()
-        if (blocked.any { s.contains(it,true) }) return@mapNotNull null
         val safe = if (avoid) (travel*1000*(s.length+1)*width/(1600+(s.length+1)*width)) else 0L
         var lane = -1
         for (i in free.indices) {
@@ -64,17 +63,17 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         else -> 900
     }
     val font = style["size"].toIntOrNull() ?: 26
-    val lanes = minOf(style["lanes"].toIntOrNull() ?: 5,(height/(1.35f*font)).toInt().coerceAtLeast(1))
+    val lanes = (height / (1.35f * font)).toInt().coerceAtLeast(1)
     DisposableEffect(track) { onDispose { track.notice = "" } }
     val episode = p.episode
-    val automatic = style["mode"] != "手动"
-    var raw by remember(track,track.revision,automatic) { mutableStateOf(emptyList<Line>()) }
+    var raw by remember(track,track.revision) { mutableStateOf(emptyList<Line>()) }
     val manual=track.selected
-    LaunchedEffect(track,track.revision,automatic) {
+    LaunchedEffect(track,track.revision) {
+        track.failed = false
         track.status = "正在匹配弹幕…"
         track.notice = track.status
         try {
-            raw = withContext(Dispatchers.Default) { track.load(automatic,manual) }
+            raw = withContext(Dispatchers.Default) { track.load(manual) }
             android.util.Log.i("LemurPlayback", "comments=${raw.size} colored=${raw.count { it.color != -1 }} episode=$episode")
             track.notice = if (raw.isEmpty()) "暂无弹幕" else "已加载 ${raw.size} 条弹幕"
         } catch (e: CancellationException) { throw e }
@@ -86,7 +85,8 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                 else -> "弹幕数据异常"
             }
             android.util.Log.w("LemurPlayback","comments failed $reason")
-            track.notice = "弹幕加载失败 · $reason"
+            track.failed = true
+            track.notice = if (reason == "未设置弹幕地址") reason else "弹幕加载失败，请稍后重试"
         }
         track.status=track.notice
         val message = track.notice
@@ -94,6 +94,28 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         if (message == track.notice) track.notice = ""
     }
     if (raw.isEmpty()) return
+    if (p.next && Services["prefetch"] != "关闭") {
+        LaunchedEffect(track, track.revision) {
+            var attempted = false
+            snapshotFlow {
+                p.episode == track.number && p.source.key == track.source.key &&
+                    p.playing && !p.loading && p.error.isEmpty() && p.preview.target == null &&
+                    commentPreloadReady(p.position, p.duration, p.buffered, p.speed)
+            }.collectLatest { ready ->
+                if (ready && !attempted) {
+                    delay(500)
+                    attempted = true
+                    try {
+                        withContext(Dispatchers.IO) { track.preloadNext() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        android.util.Log.d("LemurPlayback", "comments preload skipped")
+                    }
+                }
+            }
+        }
+    }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         isFakeBoldText = true
         setShadowLayer(4f,1f,2f,android.graphics.Color.BLACK)
@@ -102,16 +124,15 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     val offset = (style["offset"].toLongOrNull() ?: 0)+track.offset
     val alpha = (style["alpha"].toIntOrNull() ?: 90)*255/100
     val densityMode = style["density"]
-    val blocked = style["block"]
     val avoid = style["overlap"] != "关闭"
     val scale = androidx.compose.ui.platform.LocalDensity.current.density
-    val lines by produceState(emptyList<Line>(), raw, lanes, travel, densityMode, blocked, avoid, font, scale) {
+    val lines by produceState(emptyList<Line>(), raw, lanes, travel, densityMode, avoid, font, scale) {
         value = withContext(Dispatchers.Default) {
             val measure = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 isFakeBoldText = true
                 textSize = font * scale
             }
-            arrange(raw,lanes,travel/1000,densityMode,blocked,avoid,font).map {
+            arrange(raw,lanes,travel/1000,densityMode,avoid,font).map {
                 ensureActive()
                 it.copy(pixels = measure.measureText(it.text))
             }
@@ -181,8 +202,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     val budget = remember(context) {
         if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) 3 else 6
     }
-    val colored = style["color"] == "开启"
-    val glyphs = remember(lines, font, scale, alpha, budget, colored) {
+    val glyphs = remember(lines, font, scale, alpha, budget) {
         object : android.util.LruCache<Line, Bitmap>(budget * 1024 * 1024) {
             override fun sizeOf(key: Line, value: Bitmap) = value.allocationByteCount
         }
@@ -211,7 +231,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
                     if (glyphs.get(line) != null || line.pixels !in 1f..2048f) continue
                     val bitmap = Bitmap.createBitmap(line.pixels.toInt() + 14,
                         bitmapHeight, Bitmap.Config.ARGB_8888)
-                    brush.color = if (colored) line.color else -1
+                    brush.color = line.color
                     brush.alpha = alpha
                     android.graphics.Canvas(bitmap).drawText(line.text, 6f, 6f - metrics.top, brush)
                     bitmap.prepareToDraw()
@@ -224,7 +244,7 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
     }
     val reserved = if (p.visible && p.panel.isEmpty()) (if (p.stats) 340 else 115) else 0
     val drawHeight = minOf(height, 900 - reserved - if (reserved > 0) 265 else 0)
-    val spacing = drawHeight.toFloat() / lanes
+    val spacing = height.toFloat() / lanes
     Canvas(Modifier.fillMaxWidth().padding(top = reserved.dp).height(drawHeight.dp).graphicsLayer { clip = true }) {
         val now = time-offset
         paint.textSize = font*density
@@ -235,12 +255,13 @@ internal fun Comments(p: Playback, track: CommentTrack, style: CommentStyle) {
         for (i in begin until lines.size) {
             val line = lines[i]
             if (line.ms > now) break
+            if ((line.lane + 1) * spacing > drawHeight + .01f) continue
             val x = size.width - (size.width+line.pixels)*((now-line.ms)/travel).toFloat()
             val y = ((line.lane + .5f) * spacing + font * .35f) * density
             if (y > size.height) continue
             val bitmap = glyphs.get(line)
             if (bitmap == null) {
-                paint.color = if (colored) line.color else -1
+                paint.color = line.color
                 paint.alpha = alpha
                 canvas.drawText(line.text, x, y, paint)
             }

@@ -10,36 +10,41 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import io.github.lemur9.lemurtv.*
 
-internal class CommentControls(val style: CommentStyle, val track: CommentTrack) {
-    val rows = listOf("show") + style.keys.takeWhile { it != "offset" } +
-        listOf("episode", "offset", "mode", "pick", "clear", "block")
+internal class CommentControls(val style: CommentStyle, val track: CommentTrack, private val enabled: () -> Boolean) {
+    private val expanded = listOf("show") + style.keys.takeWhile { it != "offset" } +
+        listOf("episode", "offset", "pick")
+    val rows get() = if (!enabled()) listOf("show") else buildList {
+        addAll(expanded)
+        if (track.selected > 0) add("clear")
+        if (track.failed) add("retry")
+    }
     var cursor by mutableIntStateOf(0)
     var preview by mutableStateOf(false)
-    val key get() = rows[cursor]
-    private val adjustable = setOf("size","alpha","travel","area","lanes","density","episode","offset")
+    val key get() = rows[cursor.coerceAtMost(rows.lastIndex)]
+    private val adjustable = setOf("size","alpha","travel","area","density","episode","offset")
     fun title(k: String) = when (k) {
         "show" -> "显示弹幕"
         "episode" -> "本集偏移"
         "pick" -> "手动匹配"
-        "clear" -> if (style["mode"] == "自动") "恢复自动匹配" else "清除本集匹配"
+        "retry" -> "重新加载弹幕"
+        "clear" -> "恢复自动匹配"
         else -> style.title(k)
     }
     fun value(k: String, show: Boolean) = when (k) {
         "show" -> if (show) "开启" else "关闭"
         "episode" -> track.offsetLabel
-        "pick" -> if (track.selected > 0) "已指定" else ""
-        "clear" -> ""
+        "pick" -> if (track.selected > 0) "已指定" else "当前自动"
+        "clear", "retry" -> ""
         else -> style.label(k)
     }
     fun move(step: Int) {
         var next = cursor + step
         while (next in rows.indices) {
             val k = rows[next]
-            if ((!preview || k in adjustable) && (k != "clear" || track.selected > 0)) {
+            if (!preview || k in adjustable) {
                 cursor = next
                 return
             }
@@ -54,16 +59,16 @@ internal class CommentControls(val style: CommentStyle, val track: CommentTrack)
         when (key) {
             "show" -> enable(step > 0)
             "episode" -> track.adjust(track.offset + step * 1000)
-            "pick", "clear", "block" -> Unit
+            "pick", "clear", "retry" -> Unit
             else -> style.adjust(key, step)
         }
     }
-    fun press(show: Boolean, enable: (Boolean) -> Unit, pick: () -> Unit, words: () -> Unit) {
+    fun press(show: Boolean, enable: (Boolean) -> Unit, pick: () -> Unit) {
         when (key) {
             "show" -> enable(!show)
             "pick" -> pick()
+            "retry" -> { cursor = expanded.lastIndex; track.revision++ }
             "clear" -> { track.choose(0, ""); cursor-- }
-            "block" -> words()
             in adjustable -> preview = !preview
             else -> {
                 style.adjust(key, if (style[key] == style.choices(key).first()) 1 else -1)
@@ -83,7 +88,7 @@ internal fun BoxScope.CommentPanel(c: CommentControls, show: Boolean) {
         CommentPreview(c, show, transition)
         return
     }
-    val rows = c.rows.filter { it != "clear" || c.track.selected > 0 }
+    val rows = c.rows
     val index = rows.indexOf(c.key)
     LaunchedEffect(index) {
         val target = index.coerceAtLeast(0)
@@ -104,7 +109,7 @@ internal fun BoxScope.CommentPanel(c: CommentControls, show: Boolean) {
                 val section = when (k) {
                     "size" -> "弹幕样式"
                     "episode" -> "时间同步"
-                    "mode" -> "匹配与过滤"
+                    "pick" -> "弹幕匹配"
                     else -> null
                 }
                 if (section != null) Label(section, 18, Muted, modifier = Modifier.padding(14.dp, 12.dp, 0.dp, 6.dp))
@@ -123,7 +128,7 @@ internal fun BoxScope.CommentPanel(c: CommentControls, show: Boolean) {
             }
         }
         if (show) {
-            val status = c.track.label.ifBlank { c.track.status }
+            val status = if (c.track.failed) c.track.status else c.track.label.ifBlank { c.track.status }
             if (status.isNotBlank()) Label(status, 18, Muted, modifier = Modifier.padding(top = 14.dp))
         }
     }
@@ -136,7 +141,6 @@ private fun BoxScope.CommentPreview(c: CommentControls, show: Boolean, transitio
         .background(Night.copy(.94f), RoundedCornerShape(18.dp)).padding(26.dp, 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(c.title(k), 22, bold = true, modifier = Modifier.weight(1f))
-            if (!show) Label("弹幕已关闭", 18, Muted, modifier = Modifier.padding(end = 16.dp))
             Label(c.value(k, show), 23, Mint, true)
         }
         Spacer(Modifier.height(14.dp))
@@ -172,36 +176,6 @@ private fun BoxScope.CommentPreview(c: CommentControls, show: Boolean, transitio
                 if (offset) drawCircle(Color.White, 4.dp.toPx(), center)
                 drawLine(Mint, point(if (offset) center.x else start),point(x),4.dp.toPx())
                 drawCircle(Mint,7.dp.toPx(),point(x))
-            }
-        }
-    }
-}
-
-@Composable
-internal fun CommentWords(style: CommentStyle, close: () -> Unit) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val first = remember { androidx.compose.ui.focus.FocusRequester() }
-    var draft by remember { mutableStateOf<String?>(null) }
-    val words = style.words()
-    androidx.compose.ui.window.Dialog(close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
-            Column(Modifier.width(690.dp).heightIn(max = 680.dp).background(Night, RoundedCornerShape(20.dp)).padding(34.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Label("屏蔽词", 30, bold = true)
-                Action("添加屏蔽词", Modifier.focusRequester(first)) { draft = "" }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(words, key = { it }) { word ->
-                        Action(word, Modifier.fillMaxWidth()) { draft = word }
-                    }
-                }
-            }
-            LaunchedEffect(Unit) { first.requestFocus() }
-            draft?.let { old ->
-                SettingEditor("屏蔽词 · " + if (old.isBlank()) "多个词用逗号分隔" else "留空删除", old, false, { draft = null }) { value ->
-                    val next = if (old.isBlank()) words + value else words.map { if (it == old) value else it }
-                    style.save("block", next.flatMap { it.split(',', '，') }.map { it.trim() }
-                        .filter { it.isNotBlank() }.distinct().joinToString(","))
-                }
             }
         }
     }

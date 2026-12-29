@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import io.github.lemur9.lemurtv.Mint
+import io.github.lemur9.lemurtv.Night
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -31,16 +31,16 @@ internal fun CommentNotice(text: String, modifier: Modifier) {
     if (displayed.isEmpty()) return
     Text(
         text = displayed,
-        color = Color(0xff07362c),
-        fontSize = 25.sp,
+        color = Color.White,
+        fontSize = 20.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 34.sp,
+        lineHeight = 28.sp,
         letterSpacing = .5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.graphicsLayer { alpha = opacity.value }
             .widthIn(max = 510.dp)
-            .background(Mint, RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
-            .padding(start = 26.dp, end = 46.dp, top = 15.dp, bottom = 15.dp)
+            .background(Night.copy(.88f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 20.dp, vertical = 12.dp)
     )
 }

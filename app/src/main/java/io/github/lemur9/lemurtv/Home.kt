@@ -22,14 +22,6 @@ internal val tabs = listOf("首页", "电影", "剧集", "动漫", "综艺", "�
 
 @Composable
 internal fun Header(target: (String) -> Modifier, active: String = "首页", navigate: (String) -> Unit) {
-    var clock by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val format = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
-        while (true) {
-            clock = format.format(Date())
-            delay(60000 - System.currentTimeMillis() % 60000)
-        }
-    }
     val updateReady = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.updates?.canInstall == true
     Row(Modifier.fillMaxWidth().padding(horizontal = 80.dp).height(122.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -44,7 +36,7 @@ internal fun Header(target: (String) -> Modifier, active: String = "首页", nav
                 if (updateReady) Label("更新已就绪", 19, Mint, modifier = Modifier.padding(end = 14.dp))
             }
             Box(contentAlignment = Alignment.BottomCenter) {
-                Action(tab, target("tab:$tab").focusProperties {
+                Action(tab, target("tab:$tab").width(94.dp).focusProperties {
                     up = FocusRequester.Cancel
                     if (tab == tabs.first()) left = FocusRequester.Cancel
                     if (tab == tabs.last()) right = FocusRequester.Cancel
@@ -55,6 +47,22 @@ internal fun Header(target: (String) -> Modifier, active: String = "首页", nav
         Spacer(Modifier.width(18.dp))
         Box(Modifier.size(1.dp, 24.dp).background(Color.White.copy(.2f)))
         Spacer(Modifier.width(24.dp))
+        HeaderClock()
+    }
+}
+
+@Composable
+private fun HeaderClock() {
+    val format = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT) }
+    var clock by remember { mutableStateOf(format.format(Date())) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            clock = format.format(Date(now))
+            delay(60000 - now % 60000)
+        }
+    }
+    Box(Modifier.width(80.dp), contentAlignment = Alignment.CenterEnd) {
         Label(clock, 24, Muted)
     }
 }

@@ -136,8 +136,10 @@ internal fun CacheSettings(search: SearchState, cards: HomeCache,report: (String
     SettingRow("清理影片匹配结果") { Services.artwork.evictAll(); Tmdb.clear(); report("匹配缓存已清空") }
     SettingRow("清理搜索结果") { search.reset(); report("搜索缓存已清空") }
     SettingRow("清理已加载的弹幕") {
-        io.github.lemur9.lemurtv.player.commentCache.evictAll()
-        report("弹幕缓存已清空")
+        scope.launch {
+            val cleared = io.github.lemur9.lemurtv.player.clearComments(context)
+            report(if (cleared) "弹幕缓存已清空" else "弹幕缓存清理不完整")
+        }
     }
 }
 

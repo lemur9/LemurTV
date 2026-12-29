@@ -212,7 +212,7 @@ internal class Account(app: Application) : AndroidViewModel(app) {
         cache.clear()
         sync?.close()
         sync = null
-        io.github.lemur9.lemurtv.player.commentCache.evictAll()
+        viewModelScope.launch { io.github.lemur9.lemurtv.player.clearComments(getApplication()) }
         io.github.lemur9.lemurtv.player.VodManifest.clear()
         Services.artwork.evictAll()
         Tmdb.bind(null)
